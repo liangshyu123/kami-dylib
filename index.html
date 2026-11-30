@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>卡密管理</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system,"PingFang SC",sans-serif;background:#f4f6fb;color:#1a1f2e;padding:12px 12px 100px;min-height:100vh}
+h1{font-size:18px;font-weight:700;margin-bottom:10px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-bottom:10px;-webkit-overflow-scrolling:touch}
+.tab{flex:0 0 auto;padding:7px 14px;border-radius:20px;background:#fff;font-size:13px;font-weight:500;color:#5b6478;border:1px solid #e3e8f2;white-space:nowrap}
+.tab.on{background:#2563eb;color:#fff;border-color:#2563eb}
+.search{display:flex;gap:8px;margin-bottom:10px}
+.search input{flex:1;padding:11px 14px;border-radius:12px;border:1px solid #e3e8f2;background:#fff;font-size:14px;outline:none}
+.search button{padding:0 18px;border:0;border-radius:12px;background:#2563eb;color:#fff;font-size:14px;font-weight:600}
+.bar{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:10px 14px;margin-bottom:10px}
+.chk{width:22px;height:22px;border-radius:6px;border:2px solid #c6cfdf;display:flex;align-items:center;justify-content:center;font-size:14px;color:transparent}
+.chk.on{background:#2563eb;border-color:#2563eb;color:#fff}
+.bar .txt{font-size:13px;color:#5b6478;flex:1}
+.bar .txt b{color:#2563eb}
+.batch{display:flex;gap:6px;margin-bottom:12px}
+.batch button{flex:1;padding:10px;border:0;border-radius:10px;font-size:13px;font-weight:600}
+.card{background:#fff;border-radius:14px;padding:13px;margin-bottom:9px;box-shadow:0 1px 3px rgba(0,0,0,.05);position:relative}
+.card .top{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+.card .mask{font-family:ui-monospace,monospace;font-size:13px;color:#2563eb;font-weight:600;flex:1}
+.badge{font-size:10px;padding:3px 8px;border-radius:7px;font-weight:600;white-space:nowrap}
+.b-active{background:#dcfce7;color:#166534}
+.b-offline{background:#fef3c7;color:#92400e}
+.b-expired{background:#f3f4f6;color:#6b7280}
+.b-banned{background:#fee2e2;color:#991b1b}
+.b-unused{background:#dbeafe;color:#1e40af}
+.info{font-size:12px;color:#6b7280;line-height:1.75}
+.info b{color:#1a1f2e;font-weight:500}
+.acts{display:flex;gap:6px;margin-top:10px}
+.acts button{flex:1;padding:8px;border:0;border-radius:8px;font-size:12px;font-weight:600}
+.red{background:#dc2626;color:#fff}
+.orange{background:#f59e0b;color:#fff}
+.green{background:#16a34a;color:#fff}
+.gray{background:#eef1f6;color:#475569}
+.empty{text-align:center;color:#9ca3af;padding:50px 0;font-size:14px}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 22px;border-radius:10px;font-size:14px;opacity:0;transition:.25s;pointer-events:none;z-index:99;max-width:88vw;text-align:center}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<h1>卡密管理</h1>
+
+<div class="tabs" id="tabs">
+  <div class="tab on" data-st="all">全部</div>
+  <div class="tab" data-st="active">使用中</div>
+  <div class="tab" data-st="offline">离线</div>
+  <div class="tab" data-st="expired">已过期</div>
+  <div class="tab" data-st="unused">未使用</div>
+  <div class="tab" data-st="banned">已封禁</div>
+</div>
+
+<div class="search">
+  <input id="q" placeholder="搜索卡密 / 设备名" onkeydown="if(event.key==='Enter')doSearch()">
+  <button onclick="doSearch()">搜索</button>
+</div>
+
+<div class="bar">
+  <div class="chk" id="chkAll" onclick="toggleAll()">✓</div>
+  <div class="txt">已选 <b id="selCount">0</b> 项 / 共 <b id="total">0</b> 项</div>
+</div>
+
+<div class="batch">
+  <button class="red" onclick="batch('del')">批量删除</button>
+  <button class="orange" onclick="batch('ban')">批量封禁</button>
+  <button class="green" onclick="batch('unban')">批量恢复</button>
+  <button class="gray" onclick="batch('unbind')">批量解绑</button>
+</div>
+
+<div id="list"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+var ALL = [];
+var CUR = 'all';
+var KW = '';
+var SEL = {};
+
+function toast(m){
+  var t = document.getElementById('toast');
+  t.textContent = m;
+  t.classList.add('show');
+  setTimeout(function(){ t.classList.remove('show'); }, 2000);
+}
+
+var ST = {
+  active:  ['使用中','b-active'],
+  offline: ['离线','b-offline'],
+  expired: ['已过期','b-expired'],
+  banned:  ['已封禁','b-banned'],
+  unused:  ['未使用','b-unused']
+};
+
+function filtered(){
+  return ALL.filter(function(k){
+    if(CUR !== 'all' && k.state !== CUR) return false;
+    if(KW){
+      var s = (k.mask + ' ' + k.full + ' ' + k.device + ' ' + k.deviceId).toLowerCase();
+      if(s.indexOf(KW.toLowerCase()) < 0) return false;
+    }
+    return true;
+  });
+}
+
+function render(){
+  var L = filtered();
+  document.getElementById('total').textContent = L.length;
+  document.getElementById('selCount').textContent = Object.keys(SEL).length;
+
+  var allSel = L.length > 0 && L.every(function(k){ return SEL[k.id]; });
+  var chk = document.getElementById('chkAll');
+  if(allSel) chk.classList.add('on'); else chk.classList.remove('on');
+
+  var box = document.getElementById('list');
+  if(!L.length){ box.innerHTML = '<div class="empty">没有符合条件的卡密</div>'; return; }
+
+  var html = '';
+  L.forEach(function(k){
+    var s = ST[k.state] || ['未知','b-unused'];
+    var sel = SEL[k.id] ? ' on' : '';
+
+    var acts = '';
+    if(k.state === 'banned'){
+      acts += '<button class="green" onclick="act([' + k.id + '],\'unban\')">恢复</button>';
+    } else {
+      acts += '<button class="orange" onclick="act([' + k.id + '],\'ban\')">封禁</button>';
+    }
+    if(k.bound){
+      acts += '<button class="gray" onclick="act([' + k.id + '],\'unbind\')">解绑设备</button>';
+    }
+    acts += '<button class="red" onclick="act([' + k.id + '],\'del\')">删除</button>';
+
+    var devInfo = k.bound
+      ? '设备：<b>' + (k.device || '未知') + '</b><br>'
+      : '设备：<b>未绑定</b><br>';
+
+    html += '<div class="card">'
+      + '<div class="top">'
+      +   '<div class="chk' + sel + '" onclick="toggle(' + k.id + ')">✓</div>'
+      +   '<span class="mask">' + k.mask + '</span>'
+      +   '<span class="badge ' + s[1] + '">' + s[0] + '</span>'
+      + '</div>'
+      + '<div class="info">'
+      +   devInfo
+      +   (k.remain && k.remain !== '-' ? '剩余：<b>' + k.remain + '</b><br>' : '')
+      +   (k.lastHeartbeat ? '心跳：<b>' + k.lastHeartbeat + '</b>' : '')
+      + '</div>'
+      + '<div class="acts">' + acts + '</div>'
+      + '</div>';
+  });
+  box.innerHTML = html;
+}
+
+function toggle(id){
+  if(SEL[id]) delete SEL[id]; else SEL[id] = 1;
+  render();
+}
+
+function toggleAll(){
+  var L = filtered();
+  var allSel = L.length > 0 && L.every(function(k){ return SEL[k.id]; });
+  if(allSel){ SEL = {}; }
+  else { L.forEach(function(k){ SEL[k.id] = 1; }); }
+  render();
+}
+
+function doSearch(){
+  KW = document.getElementById('q').value.trim();
+  SEL = {};
+  render();
+}
+
+function setTab(el){
+  var tabs = document.querySelectorAll('.tab');
+  for(var i=0;i<tabs.length;i++) tabs[i].classList.remove('on');
+  el.classList.add('on');
+  CUR = el.getAttribute('data-st');
+  SEL = {};
+  render();
+}
+
+function batch(a){
+  var ids = Object.keys(SEL).map(Number);
+  if(!ids.length){ toast('先选中卡密'); return; }
+  var names = {del:'删除', ban:'封禁', unban:'恢复', unbind:'解绑设备'};
+  var warn = a === 'del' ? '\n删除后卡密消失，绑定设备会被踢下线' :
+             a === 'ban' ? '\n封禁后设备会在 30 秒内失去授权' :
+             a === 'unbind' ? '\n解绑后该卡可以换设备使用' : '';
+  if(!confirm('确定要批量' + names[a] + ' ' + ids.length + ' 项吗？' + warn)) return;
+  act(ids, a);
+}
+
+async function act(ids, a){
+  var names = {del:'删除', ban:'封禁', unban:'恢复', unbind:'解绑设备'};
+  if(ids.length === 1 && !confirm('确定要' + names[a] + '这张卡密吗？' + (a==='ban'?'\n设备会在 30 秒内失去授权':''))) return;
+  try{
+    var r = await fetch('/trial-panel/api/act', {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({ids: ids, action: a})
+    });
+    var j = await r.json();
+    if(j.ok){ toast('已' + names[a] + ' ' + j.done + ' 项'); SEL = {}; load(); }
+    else toast(j.msg || '操作失败');
+  }catch(e){ toast('网络错误'); }
+}
+
+async function load(){
+  try{
+    var r = await fetch('/trial-panel/api/list');
+    var j = await r.json();
+    if(!j.ok){ toast('加载失败'); return; }
+    ALL = j.list || [];
+    render();
+    var c = {};
+    ALL.forEach(function(k){ c[k.state] = (c[k.state]||0)+1; });
+    document.querySelector('[data-st="active"]').textContent  = '使用中 ' + (c.active||0);
+    document.querySelector('[data-st="offline"]').textContent = '离线 ' + (c.offline||0);
+    document.querySelector('[data-st="expired"]').textContent = '已过期 ' + (c.expired||0);
+    document.querySelector('[data-st="unused"]').textContent  = '未使用 ' + (c.unused||0);
+    document.querySelector('[data-st="banned"]').textContent  = '已封禁 ' + (c.banned||0);
+    document.querySelector('[data-st="all"]').textContent     = '全部 ' + ALL.length;
+  }catch(e){ toast('网络错误'); }
+}
+
+var tabs = document.querySelectorAll('.tab');
+for(var i=0;i<tabs.length;i++){
+  tabs[i].onclick = (function(el){ return function(){ setTab(el); }; })(tabs[i]);
+}
+
+load();
+setInterval(load, 15000);
+</script>
+</body>
+</html>
