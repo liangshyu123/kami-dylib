@@ -496,7 +496,11 @@ static void KamiKeychainSet(const char *service, const char *account, NSString *
             // 只有「真正失效」才处理；网络问题不动本地状态
             BOOL hardExpired = [code isEqualToString:@"EXPIRED"];
             BOOL banned = [code isEqualToString:@"KEY_REVOKED"] ||
+                          [code isEqualToString:@"KEY_BANNED"] ||
+                          [code isEqualToString:@"KEY_DISABLED"] ||
+                          [code isEqualToString:@"KEY_NOT_FOUND"] ||
                           [code isEqualToString:@"DEVICE_MISMATCH"] ||
+                          [code isEqualToString:@"DEVICE_LIMIT"] ||
                           [code isEqualToString:@"SESSION_INVALID"];
 
             if (hardExpired || banned) {
