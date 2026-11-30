@@ -32,7 +32,7 @@ void KamiGuardSetAuthorized(BOOL ok);
 static NSString *const kAppKey    = @"AK_0fcf4063e8755a56";
 static NSString *const kAppSecret = @"SK_a2123252299cae65eb557b7cafb2303e8fb009a640a036eb";
 
-#define KAMI_HB_INTERVAL 30   // 心跳间隔（秒），与后台 hb_interval 一致
+#define KAMI_HB_INTERVAL 5   // 心跳间隔（秒），与后台 hb_interval 一致
 
 #pragma mark - 设备标识
 
@@ -322,8 +322,8 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
                 if (date) self.expires = [date timeIntervalSince1970];
             }
             // hb_interval 覆盖心跳间隔（后台可调）
-            NSNumber *hb = d[@"hb_interval"];
-            if (hb && [hb integerValue] > 0) self.hbInterval = [hb integerValue];
+            NSNumber *hb = nil; // 强制使用本地 5 秒间隔，忽略服务端下发
+            // 忽略服务端 hb_interval，固定 5 秒
 
             self.failCount = 0;
             [self saveState];
@@ -487,7 +487,7 @@ static void KamiKeychainSet(const char *service, const char *account, NSString *
                 [self saveState];
             }
             NSNumber *nh = d[@"next_heartbeat"];
-            if (nh && [nh integerValue] > 0) self.hbInterval = [nh integerValue];
+            // 忽略服务端 next_heartbeat，固定 5 秒
             KamiGuardSetAuthorized(YES);
             [self setStatus:KamiStatusActive];
         } else {
