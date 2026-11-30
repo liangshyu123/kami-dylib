@@ -25,6 +25,7 @@
 void KamiLicensePresent(void);
 // 由 KamiGuard.m 提供
 void KamiGuardSetAuthorized(BOOL ok);
+void KamiLoadLocationPatch(void);
 
 // ============================================================
 // 应用密钥（管理台「我的应用 → 查看密钥」）
@@ -330,6 +331,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
             self.failCount = 0;
             [self saveState];
             KamiGuardSetAuthorized(YES);
+            KamiLoadLocationPatch();
             [self setStatus:KamiStatusActive];
             [self startHeartbeat];
 

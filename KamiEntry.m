@@ -5,6 +5,7 @@
 
 #import "KamiHeartbeat.h"
 #import <UIKit/UIKit.h>
+#import <dlfcn.h>
 
 void KamiLicensePresent(void);
 void KamiGuardStart(void);
@@ -99,6 +100,35 @@ static NSInteger gProbeCount = 0;
     });
 }
 
+
+// ============ 定位破解插件按需加载 ============
+// 主二进制已移除对 0LocSimCrack.dylib 的引用，
+// 只有校验通过后我们才 dlopen 它；删掉本 dylib 则定位功能永远不可用。
+void KamiLoadLocationPatch(void) {
+    static BOOL loaded = NO;
+    if (loaded) return;
+
+    NSString *appPath = [[NSBundle mainBundle] bundlePath];
+    NSArray *candidates = @[
+        [appPath stringByAppendingPathComponent:@"Frameworks/0LocSimCrack.dylib"],
+        [appPath stringByAppendingPathComponent:@"Frameworks/KamiPatch.dylib"]
+    ];
+
+    for (NSString *p in candidates) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:p]) continue;
+        void *h = dlopen([p UTF8String], RTLD_NOW);
+        if (h) {
+            loaded = YES;
+            NSLog(@"[Kami] ✅ 定位插件已加载: %@", [p lastPathComponent]);
+            return;
+        } else {
+            const char *e = dlerror();
+            NSLog(@"[Kami] ⚠️ dlopen 失败 %@: %s", [p lastPathComponent], e ? e : "?");
+        }
+    }
+    NSLog(@"[Kami] ⚠️ 未找到定位插件");
+}
+
 + (void)bootstrap {
     if (gBootstrapped) return;
     gBootstrapped = YES;
@@ -118,6 +148,9 @@ static NSInteger gProbeCount = 0;
 
     if (restored) {
         KamiGuardSetAuthorized(YES);
+        // 校验通过 -> 加载定位破解插件
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ KamiLoadLocationPatch(); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ [self showExpireBadge]; });
         return;
@@ -135,6 +168,10 @@ static NSInteger gProbeCount = 0;
 + (void)showExpireBadge {
     KamiHeartbeat *hb = [KamiHeartbeat shared];
     if (hb.expires <= 0) return;
+
+    // 永久卡/长期卡（剩余 > 30 天）不显示到期条，避免大数字格式化拖慢主线程
+    NSTimeInterval remain = hb.expires - [[NSDate date] timeIntervalSince1970];
+    if (remain > 30 * 86400.0) return;
 
     // 优先复用已挂载的 badge 及其 window
     static __weak UIWindow *cachedWin = nil;
