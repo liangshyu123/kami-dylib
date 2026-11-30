@@ -136,14 +136,23 @@ static NSInteger gProbeCount = 0;
     KamiHeartbeat *hb = [KamiHeartbeat shared];
     if (hb.expires <= 0) return;
 
-    UIWindow *win = [self findKeyWindow];
-    if (!win) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ [self showExpireBadge]; });
-        return;
+    // 优先复用已挂载的 badge 及其 window
+    static __weak UIWindow *cachedWin = nil;
+    UILabel *badge = nil;
+    UIWindow *win = cachedWin;
+    if (win) {
+        badge = (UILabel *)[win viewWithTag:0x4B414D49];
+        if (!badge || !badge.superview) win = nil;   // 窗口失效则重找
     }
-
-    UILabel *badge = (UILabel *)[win viewWithTag:0x4B414D49];
+    if (!win) {
+        win = [self findKeyWindow];
+        cachedWin = win;
+    }
+    if (!win) {
+        return;   // 不再重试，等下次 timer
+    }
+    badge = (UILabel *)[win viewWithTag:0x4B414D49];
+    if (!badge) { /* 首次创建 */ }
     if (!badge) {
         badge = [[UILabel alloc] init];
         badge.tag = 0x4B414D49;
@@ -161,9 +170,14 @@ static NSInteger gProbeCount = 0;
         NSLog(@"[Kami] expire badge added (persistent)");
     }
 
+    static NSDateFormatter *df = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyy-MM-dd HH:mm";
+    });
+
     NSDate *expDate = [NSDate dateWithTimeIntervalSince1970:hb.expires];
-    NSDateFormatter *df = [[NSDateFormatter alloc] init];
-    df.dateFormat = @"yyyy-MM-dd HH:mm";
 
     NSInteger left = (NSInteger)(hb.expires - [[NSDate date] timeIntervalSince1970]);
     NSString *leftText;
@@ -191,7 +205,7 @@ static NSInteger gProbeCount = 0;
     static BOOL timerStarted = NO;
     if (!timerStarted) {
         timerStarted = YES;
-        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t) {
             KamiHeartbeat *h2 = [KamiHeartbeat shared];
             if (h2.expires <= 0) { [t invalidate]; return; }
             [KamiAutoLoader showExpireBadge];
