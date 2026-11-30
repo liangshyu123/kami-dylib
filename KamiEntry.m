@@ -1,6 +1,9 @@
 //
 //  KamiEntry.m
-//  dylib 加载入口（多重保障，确保一定弹窗）
+//  dylib 加载入口 —— 兼容 UIKit / SwiftUI(纯 @main App) 两种生命周期
+//
+//  关键点：SwiftUI App 的 Window 出现得比 didFinishLaunching 晚很多，
+//  所以这里改成「持续轮询直到拿到可用的 rootViewController」再弹窗。
 //
 
 #import "KamiHeartbeat.h"
@@ -14,16 +17,22 @@ __attribute__((constructor))
 static void KamiInit(void) {
     @autoreleasepool {
         NSLog(@"[Kami] ========== PLUGIN LOADED ==========");
-        NSLog(@"[Kami] device=%@", [KamiHeartbeat shared].device ?: @"?");
+        NSLog(@"[Kami] bundle=%@ device=%@",
+              [[NSBundle mainBundle] bundleIdentifier] ?: @"?",
+              [KamiHeartbeat shared].device ?: @"?");
     }
 }
 
 static BOOL gBootstrapped = NO;
+static NSInteger gProbeCount = 0;
 
 @interface KamiAutoLoader : NSObject
++ (void)beginWaiting;
++ (void)probe;
 + (void)bootstrap;
 + (void)showExpireBadge;
 + (UIWindow *)findKeyWindow;
++ (UIViewController *)topViewControllerFrom:(UIViewController *)vc;
 @end
 
 @implementation KamiAutoLoader
@@ -31,61 +40,176 @@ static BOOL gBootstrapped = NO;
 + (void)load {
     NSLog(@"[Kami] +load called");
 
+    // 各种能拿到的时机都挂一下，谁先到就用谁
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
-                                                      object:nil
-                                                       queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification *note) {
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *n) {
         NSLog(@"[Kami] didFinishLaunching");
-        [KamiAutoLoader bootstrap];
+        [KamiAutoLoader beginWaiting];
     }];
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *n) {
+        NSLog(@"[Kami] didBecomeActive");
+        [KamiAutoLoader beginWaiting];
+    }];
+
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"UIWindowDidBecomeKeyNotification"
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *n) {
+        NSLog(@"[Kami] window became key");
+        [KamiAutoLoader beginWaiting];
+    }];
+
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"UIWindowDidBecomeVisibleNotification"
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *n) {
+        NSLog(@"[Kami] window became visible");
+        [KamiAutoLoader beginWaiting];
+    }];
+
+    // 兜底：立刻开始轮询（应对 SwiftUI 通知不来或来太晚）
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        NSLog(@"[Kami] fallback timer fired");
-        [KamiAutoLoader bootstrap];
+        [KamiAutoLoader beginWaiting];
+    });
+}
+
++ (void)beginWaiting {
+    if (gBootstrapped) return;
+
+    // 用轮询而不是一次性检查：SwiftUI 的 Window 可能在 1~3 秒后才稳定
+    [self probe];
+}
+
++ (void)probe {
+    if (gBootstrapped) return;
+
+    gProbeCount++;
+
+    UIViewController *top = [self topViewController];
+    if (top && top.view.window) {
+        NSLog(@"[Kami] window ready after %ld probes, top=%@",
+              (long)gProbeCount, NSStringFromClass([top class]));
+        [self bootstrap];
+        return;
+    }
+
+    // 最多等 20 秒（40 次 x 0.5s）
+    if (gProbeCount > 40) {
+        NSLog(@"[Kami] ⚠️ 等待 Window 超时，强制尝试弹窗（可能失败）");
+        [self bootstrap];
+        return;
+    }
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [KamiAutoLoader probe];
     });
 }
 
 + (void)bootstrap {
     if (gBootstrapped) return;
-
-    UIWindow *win = [KamiAutoLoader findKeyWindow];
-    if (!win || !win.rootViewController) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [KamiAutoLoader bootstrap];
-        });
-        return;
-    }
-
     gBootstrapped = YES;
 
-    // 启动防护（反调试 + hook 定位功能）
+    NSLog(@"[Kami] bootstrap start");
+
+    // 启动防护
     KamiGuardStart();
 
     KamiHeartbeat *hb = [KamiHeartbeat shared];
     hb.onStatusChange = ^(KamiStatus status) {
         NSLog(@"[Kami] status -> %ld", (long)status);
-        // 授权状态同步给防护层
         KamiGuardSetAuthorized(status == KamiStatusActive);
     };
 
-    // 关键：先用本地 token 恢复，成功就不弹窗（试用 1 小时内可反复进出）
     BOOL restored = [hb restoreAndStartHeartbeat];
-    NSLog(@"[Kami] restore result: %d (token=%@)", restored, hb.hasToken ? @"yes" : @"no");
+    NSLog(@"[Kami] restore=%d hasToken=%d", restored, hb.hasToken ? 1 : 0);
 
     if (restored) {
-        NSLog(@"[Kami] already activated, showing expire badge");
         KamiGuardSetAuthorized(YES);
-        [KamiAutoLoader showExpireBadge];
+        [self showExpireBadge];
         return;
     }
 
-    NSLog(@"[Kami] not activated, presenting verify UI");
-    KamiLicensePresent();
+    NSLog(@"[Kami] not activated -> present verify UI");
+    // 给 SwiftUI 一点时间把首屏绘制完，避免弹窗被盖住
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        KamiLicensePresent();
+    });
 }
 
-// D 方案：App 内常驻显示到期时间（悬浮小条，5 秒后自动淡出）
+#pragma mark - 顶层 VC
+
++ (UIViewController *)topViewController {
+    UIWindow *win = [self findKeyWindow];
+    if (!win) return nil;
+    UIViewController *vc = win.rootViewController;
+    if (!vc) return nil;
+    return [self topViewControllerFrom:vc];
+}
+
++ (UIViewController *)topViewControllerFrom:(UIViewController *)vc {
+    if (vc.presentedViewController) {
+        return [self topViewControllerFrom:vc.presentedViewController];
+    }
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        UINavigationController *nav = (UINavigationController *)vc;
+        if (nav.visibleViewController) return [self topViewControllerFrom:nav.visibleViewController];
+    }
+    if ([vc isKindOfClass:[UITabBarController class]]) {
+        UITabBarController *tab = (UITabBarController *)vc;
+        if (tab.selectedViewController) return [self topViewControllerFrom:tab.selectedViewController];
+    }
+    return vc;
+}
+
++ (UIWindow *)findKeyWindow {
+    UIWindow *win = nil;
+
+    if (@available(iOS 13.0, *)) {
+        // 优先：前台活跃场景的 keyWindow
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            if (scene.activationState != UISceneActivationStateForegroundActive &&
+                scene.activationState != UISceneActivationStateForegroundInactive) continue;
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            for (UIWindow *w in ws.windows) {
+                if (w.isKeyWindow) { win = w; break; }
+            }
+            if (win) break;
+        }
+        // 次选：任意场景的任意 window
+        if (!win) {
+            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                UIWindowScene *ws = (UIWindowScene *)scene;
+                for (UIWindow *w in ws.windows) {
+                    if (w.windowLevel < UIWindowLevelAlert && w.rootViewController) { win = w; break; }
+                }
+                if (win) break;
+            }
+        }
+    }
+
+    if (!win) {
+        NSArray *ws = [UIApplication sharedApplication].windows;
+        for (UIWindow *w in ws) {
+            if (w.isKeyWindow) { win = w; break; }
+        }
+        if (!win) {
+            for (UIWindow *w in ws) {
+                if (w.rootViewController) { win = w; break; }
+            }
+        }
+    }
+    return win;
+}
+
+#pragma mark - 到期提示条
+
 + (void)showExpireBadge {
     KamiHeartbeat *hb = [KamiHeartbeat shared];
     if (hb.expires <= 0) return;
@@ -98,7 +222,7 @@ static BOOL gBootstrapped = NO;
     df.dateFormat = @"yyyy-MM-dd HH:mm";
 
     NSInteger left = (NSInteger)(hb.expires - [[NSDate date] timeIntervalSince1970]);
-    NSString *leftText = @"";
+    NSString *leftText;
     if (left > 0) {
         NSInteger h = left / 3600, m = (left % 3600) / 60;
         leftText = h > 0 ? [NSString stringWithFormat:@"剩余 %ld 小时 %ld 分", (long)h, (long)m]
@@ -115,9 +239,7 @@ static BOOL gBootstrapped = NO;
         ? [UIColor colorWithRed:0.85 green:0.3 blue:0.25 alpha:0.92]
         : [UIColor colorWithRed:0.16 green:0.47 blue:0.9 alpha:0.92];
     badge.textAlignment = NSTextAlignmentCenter;
-    badge.numberOfLines = 1;
     badge.adjustsFontSizeToFitWidth = YES;
-    [badge sizeToFit];
     badge.layer.cornerRadius = 14;
     badge.clipsToBounds = YES;
     badge.frame = CGRectMake(20, 58, win.bounds.size.width - 40, 28);
@@ -126,40 +248,14 @@ static BOOL gBootstrapped = NO;
 
     [win addSubview:badge];
 
-    [UIView animateWithDuration:0.3 animations:^{
-        badge.alpha = 1.0;
-    } completion:^(BOOL finished) {
+    [UIView animateWithDuration:0.3 animations:^{ badge.alpha = 1.0; }
+                     completion:^(BOOL f) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            [UIView animateWithDuration:0.6 animations:^{
-                badge.alpha = 0;
-            } completion:^(BOOL f2) {
-                [badge removeFromSuperview];
-            }];
+            [UIView animateWithDuration:0.6 animations:^{ badge.alpha = 0; }
+                             completion:^(BOOL f2) { [badge removeFromSuperview]; }];
         });
     }];
-}
-
-+ (UIWindow *)findKeyWindow {
-    UIWindow *win = nil;
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-            UIWindowScene *ws = (UIWindowScene *)scene;
-            for (UIWindow *w in ws.windows) {
-                if (w.isKeyWindow) { win = w; break; }
-            }
-            if (win) break;
-        }
-    }
-    if (!win) {
-        NSArray *ws = [UIApplication sharedApplication].windows;
-        for (UIWindow *w in ws) {
-            if (w.isKeyWindow) { win = w; break; }
-        }
-        if (!win && ws.count > 0) win = ws.firstObject;
-    }
-    return win;
 }
 
 @end

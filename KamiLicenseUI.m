@@ -1,6 +1,6 @@
 //
 //  KamiLicenseUI.m
-//  全屏验证界面：背景图 + 可配置按钮 + 显示到期时间
+//  卡密验证界面 —— 通用版：任何 App 都能弹（不依赖宿主 Window）
 //
 
 #import "KamiHeartbeat.h"
@@ -9,14 +9,24 @@
 
 // 弹窗状态（全局）
 static BOOL gPresenting = NO;
+static UIWindow *gOverlayWindow = nil;
 
 void KamiResetPresenting(void) {
     gPresenting = NO;
+    if (gOverlayWindow) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            gOverlayWindow.hidden = YES;
+            gOverlayWindow.rootViewController = nil;
+            gOverlayWindow = nil;
+        });
+    }
 }
 
 @interface KamiLicenseUI : NSObject
 + (void)presentIfNeeded;
 + (void)showVerifyUI;
++ (void)showInOwnWindow;
++ (UIWindowScene *)activeWindowScene;
 @end
 
 @interface KamiLicenseVC : UIViewController <UITextFieldDelegate>
@@ -48,12 +58,13 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     if (![hex isKindOfClass:[NSString class]] || hex.length < 7) return fallback;
     NSString *h = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
     if (h.length != 6) return fallback;
-    unsigned int r = 0, g = 0, b = 0;
     NSScanner *sc = [NSScanner scannerWithString:h];
     unsigned int val = 0;
     if (![sc scanHexInt:&val]) return fallback;
-    r = (val >> 16) & 0xFF; g = (val >> 8) & 0xFF; b = val & 0xFF;
-    return [UIColor colorWithRed:r/255.0 green:g/255.0 blue:b/255.0 alpha:1.0];
+    return [UIColor colorWithRed:((val >> 16) & 0xFF) / 255.0
+                           green:((val >> 8) & 0xFF) / 255.0
+                            blue:(val & 0xFF) / 255.0
+                           alpha:1.0];
 }
 
 - (void)viewDidLoad {
@@ -71,16 +82,14 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     self.view.backgroundColor = _dark ? [UIColor colorWithRed:0.07 green:0.07 blue:0.09 alpha:1.0]
                                       : [UIColor whiteColor];
 
-    // ---- 封面图：全屏铺满作为背景 ----
+    // ---- 封面图：全屏背景 ----
     if (cfg.coverUrl.length) {
         _bg = [[UIImageView alloc] initWithFrame:self.view.bounds];
         _bg.contentMode = UIViewContentModeScaleAspectFill;
         _bg.clipsToBounds = YES;
-        _bg.backgroundColor = [UIColor clearColor];
         _bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self.view addSubview:_bg];
 
-        // 支持两种格式：data:image/...;base64,xxx 或 http(s) URL
         NSString *cu = cfg.coverUrl;
         if ([cu hasPrefix:@"data:image"]) {
             NSRange r = [cu rangeOfString:@"base64,"];
@@ -101,26 +110,18 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
                     if (!d) return;
                     UIImage *img = [UIImage imageWithData:d];
                     if (!img) return;
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [UIView transitionWithView:self->_bg duration:0.25
-                                           options:UIViewAnimationOptionTransitionCrossDissolve
-                                        animations:^{ self->_bg.image = img; }
-                                        completion:nil];
-                    });
+                    dispatch_async(dispatch_get_main_queue(), ^{ self->_bg.image = img; });
                 });
             }
         }
 
-        // 半透明遮罩，保证文字清晰可读（可后台调暗度）
         _overlay = [[UIView alloc] initWithFrame:self.view.bounds];
-        _overlay.backgroundColor = _dark
-            ? [UIColor colorWithWhite:0 alpha:0.62]
-            : [UIColor colorWithWhite:1 alpha:0.72];
+        _overlay.backgroundColor = _dark ? [UIColor colorWithWhite:0 alpha:0.62]
+                                         : [UIColor colorWithWhite:1 alpha:0.72];
         _overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self.view addSubview:_overlay];
     }
 
-    // ---- 内容区 ----
     UIScrollView *sv = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     sv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     sv.backgroundColor = [UIColor clearColor];
@@ -129,10 +130,8 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     CGFloat W = self.view.bounds.size.width;
     CGFloat H = self.view.bounds.size.height;
     CGFloat pad = 26;
-
-    // 内容垂直居中（全屏背景时）
-    CGFloat contentH = 520;   // 预估内容高度
-    CGFloat y = cfg.coverUrl.length ? MAX(80, (H - contentH) / 2.0) : 90;
+    CGFloat contentH = 520;
+    CGFloat y = cfg.coverUrl.length ? MAX(70, (H - contentH) / 2.0) : 90;
 
     // 标题
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 34)];
@@ -175,7 +174,7 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
         y += notice.frame.size.height + 18;
     }
 
-    // 到期时间提示
+    // 到期时间
     if (cfg.showExpire && hb.expires > 0) {
         NSDate *expDate = [NSDate dateWithTimeIntervalSince1970:hb.expires];
         NSDateFormatter *df = [[NSDateFormatter alloc] init];
@@ -215,10 +214,10 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     _input.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
     _input.keyboardType = UIKeyboardTypeASCIICapable;
     _input.delegate = self;
+    _input.returnKeyType = UIReturnKeyGo;
     _input.attributedPlaceholder = [[NSAttributedString alloc]
         initWithString:@"输入卡密"
             attributes:@{NSForegroundColorAttributeName: _subCol}];
-    _input.returnKeyType = UIReturnKeyGo;
     [sv addSubview:_input];
     y += 66;
 
@@ -229,102 +228,76 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     [sv addSubview:_tip];
     y += 30;
 
-    // ---- 按钮（顺序/方向/间距/高度 全部后台可配）----
+    // 按钮
     {
         CGFloat bh = cfg.buttonHeight > 0 ? cfg.buttonHeight : 52;
         CGFloat gap = cfg.buttonSpacing >= 0 ? cfg.buttonSpacing : 10;
-        BOOL freeMode = [cfg.buttonLayout isEqualToString:@"free"];
+        BOOL freeMode = ![cfg.buttonLayout isEqualToString:@"vertical"] &&
+                        ![cfg.buttonLayout isEqualToString:@"horizontal"];
 
-        // ===== 自由布局：按 x/y 比例绝对定位 =====
+        NSDictionary *btnConf = @{
+            @"paste":    @{@"t": cfg.pasteBtn ?: @"粘贴卡密", @"bg": _boxCol, @"fg": _textCol},
+            @"activate": @{@"t": cfg.activateBtn ?: @"激活并进入", @"bg": _accent, @"fg": [UIColor whiteColor]},
+            @"trial":    @{@"t": [hb isTrialUsed] ? @"已试用过" : (cfg.trialBtn ?: @"免费试用 1 小时"),
+                           @"bg": _boxCol, @"fg": _accent},
+            @"cancel":   @{@"t": cfg.cancelBtn ?: @"取消", @"bg": [UIColor clearColor], @"fg": _subCol},
+        };
+
         if (freeMode) {
-            CGFloat Wf = W, Hf = H;
-            CGFloat bw = Wf * (cfg.buttonWidthRatio > 0 ? cfg.buttonWidthRatio : 0.86);
             NSDictionary *posMap = [self parsePositions:cfg.buttonPositions];
-            NSDictionary *btnConf = @{
-                @"paste":    @{@"t": cfg.pasteBtn ?: @"粘贴卡密",  @"bg": _boxCol,  @"fg": _textCol},
-                @"activate": @{@"t": cfg.activateBtn ?: @"激活并进入", @"bg": _accent, @"fg": [UIColor whiteColor]},
-                @"trial":    @{@"t": [hb isTrialUsed] ? @"已试用过" : (cfg.trialBtn ?: @"免费试用 1 小时"), @"bg": _boxCol, @"fg": _accent},
-                @"cancel":   @{@"t": cfg.cancelBtn ?: @"取消", @"bg": [UIColor clearColor], @"fg": _subCol},
-            };
-            NSArray *order = @[@"paste", @"activate", @"trial", @"cancel"];
-            for (NSString *k in order) {
-                // 显隐判断
+            CGFloat bw = W * (cfg.buttonWidthRatio > 0 ? cfg.buttonWidthRatio : 0.86);
+            for (NSString *k in @[@"paste", @"activate", @"trial", @"cancel"]) {
                 if ([k isEqualToString:@"paste"] && !cfg.pasteEnabled) continue;
                 if ([k isEqualToString:@"trial"] && !cfg.trialEnabled) continue;
                 if ([k isEqualToString:@"cancel"] && !cfg.cancelEnabled) continue;
 
-                NSDictionary *conf = btnConf[k];
+                NSDictionary *cf = btnConf[k];
                 CGPoint p = [self pointFor:k inMap:posMap defaultY:0.6];
-                CGFloat cx = p.x * Wf;
-                CGFloat cy = p.y * Hf;
-                CGFloat bh2 = cfg.buttonHeight > 0 ? cfg.buttonHeight : 52;
-
-                UIButton *b = [self makeButton:conf[@"t"] y:0 bg:conf[@"bg"] fg:conf[@"fg"] W:W pad:0];
-                b.frame = CGRectMake(cx - bw/2, cy - bh2/2, bw, bh2);
+                UIButton *b = [self makeButton:cf[@"t"] y:0 bg:cf[@"bg"] fg:cf[@"fg"] W:W pad:0];
+                b.frame = CGRectMake(p.x * W - bw/2, p.y * H - bh/2, bw, bh);
                 b.autoresizingMask = UIViewAutoresizingNone;
                 if ([k isEqualToString:@"activate"]) b.titleLabel.font = [UIFont boldSystemFontOfSize:17];
                 [self bindAction:b key:k];
-                [self.view addSubview:b];   // 直接加到 view，不受 scroll 影响
-            }
-            sv.contentSize = CGSizeMake(W, H);
-        } else {
-
-        BOOL horizontal = [cfg.buttonLayout isEqualToString:@"horizontal"];
-
-        // 解析顺序
-        NSArray *order = [cfg.buttonOrder componentsSeparatedByString:@","];
-        if (order.count == 0) order = @[@"paste", @"activate", @"trial", @"cancel"];
-
-        // 构建按钮列表（按顺序 + 显隐过滤）
-        NSMutableArray *items = [NSMutableArray array];
-        for (NSString *raw in order) {
-            NSString *key = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            if ([key isEqualToString:@"paste"] && cfg.pasteEnabled) {
-                [items addObject:@{@"k": @"paste", @"t": cfg.pasteBtn ?: @"粘贴卡密",
-                                   @"bg": _boxCol, @"fg": _textCol, @"bold": @NO}];
-            } else if ([key isEqualToString:@"activate"]) {
-                [items addObject:@{@"k": @"activate", @"t": cfg.activateBtn ?: @"激活并进入",
-                                   @"bg": _accent, @"fg": [UIColor whiteColor], @"bold": @YES}];
-            } else if ([key isEqualToString:@"trial"] && cfg.trialEnabled) {
-                NSString *tt = [hb isTrialUsed] ? @"已试用过" : (cfg.trialBtn ?: @"免费试用 1 小时");
-                [items addObject:@{@"k": @"trial", @"t": tt,
-                                   @"bg": _boxCol, @"fg": _accent, @"bold": @NO}];
-            } else if ([key isEqualToString:@"cancel"] && cfg.cancelEnabled) {
-                [items addObject:@{@"k": @"cancel", @"t": cfg.cancelBtn ?: @"取消",
-                                   @"bg": [UIColor clearColor], @"fg": _subCol, @"bold": @NO}];
-            }
-        }
-
-        if (horizontal && items.count > 1) {
-            // 横排：等分宽度
-            CGFloat totalGap = gap * (items.count - 1);
-            CGFloat bw = (W - pad*2 - totalGap) / items.count;
-            CGFloat x = pad;
-            for (NSDictionary *it in items) {
-                UIButton *b = [self makeButton:it[@"t"] y:y bg:it[@"bg"] fg:it[@"fg"] W:W pad:pad];
-                b.frame = CGRectMake(x, y, bw, bh);
-                b.autoresizingMask = UIViewAutoresizingNone;
-                if ([it[@"bold"] boolValue]) b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-                else b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-                [self bindAction:b key:it[@"k"]];
                 [sv addSubview:b];
-                x += bw + gap;
             }
-            y += bh + gap;
         } else {
-            // 竖排
-            for (NSDictionary *it in items) {
-                UIButton *b = [self makeButton:it[@"t"] y:y bg:it[@"bg"] fg:it[@"fg"] W:W pad:pad];
-                b.frame = CGRectMake(pad, y, W - pad*2, bh);
-                if ([it[@"bold"] boolValue]) b.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-                [self bindAction:b key:it[@"k"]];
-                [sv addSubview:b];
+            BOOL horizontal = [cfg.buttonLayout isEqualToString:@"horizontal"];
+            NSArray *order = [cfg.buttonOrder componentsSeparatedByString:@","];
+            NSMutableArray *items = [NSMutableArray array];
+            for (NSString *raw in order) {
+                NSString *key = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if ([key isEqualToString:@"paste"] && !cfg.pasteEnabled) continue;
+                if ([key isEqualToString:@"trial"] && !cfg.trialEnabled) continue;
+                if ([key isEqualToString:@"cancel"] && !cfg.cancelEnabled) continue;
+                if (btnConf[key]) [items addObject:key];
+            }
+            if (horizontal && items.count > 1) {
+                CGFloat totalGap = gap * (items.count - 1);
+                CGFloat bw = (W - pad*2 - totalGap) / items.count;
+                CGFloat x = pad;
+                for (NSString *k in items) {
+                    NSDictionary *cf = btnConf[k];
+                    UIButton *b = [self makeButton:cf[@"t"] y:y bg:cf[@"bg"] fg:cf[@"fg"] W:W pad:pad];
+                    b.frame = CGRectMake(x, y, bw, bh);
+                    b.autoresizingMask = UIViewAutoresizingNone;
+                    [self bindAction:b key:k];
+                    [sv addSubview:b];
+                    x += bw + gap;
+                }
                 y += bh + gap;
+            } else {
+                for (NSString *k in items) {
+                    NSDictionary *cf = btnConf[k];
+                    UIButton *b = [self makeButton:cf[@"t"] y:y bg:cf[@"bg"] fg:cf[@"fg"] W:W pad:pad];
+                    b.frame = CGRectMake(pad, y, W - pad*2, bh);
+                    if ([k isEqualToString:@"activate"]) b.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+                    [self bindAction:b key:k];
+                    [sv addSubview:b];
+                    y += bh + gap;
+                }
             }
         }
     }
-
-        } // end else (vertical/horizontal)
 
     sv.contentSize = CGSizeMake(W, y + 40);
 }
@@ -342,12 +315,10 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     return b;
 }
 
-// 解析 "paste:0.5,0.60;activate:0.5,0.70" → @{@"paste": @"0.5,0.60", ...}
 - (NSDictionary *)parsePositions:(NSString *)raw {
     NSMutableDictionary *m = [NSMutableDictionary dictionary];
     if (!raw.length) return m;
-    NSArray *parts = [raw componentsSeparatedByString:@";"];
-    for (NSString *p in parts) {
+    for (NSString *p in [raw componentsSeparatedByString:@";"]) {
         NSArray *kv = [p componentsSeparatedByString:@":"];
         if (kv.count == 2) {
             NSString *k = [kv[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
@@ -361,7 +332,6 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
 - (CGPoint)pointFor:(NSString *)key inMap:(NSDictionary *)map defaultY:(CGFloat)dy {
     NSString *v = map[key];
     if (!v) {
-        // 默认纵向排列
         NSArray *order = @[@"paste", @"activate", @"trial", @"cancel"];
         NSUInteger i = [order indexOfObject:key];
         if (i == NSNotFound) i = 0;
@@ -369,26 +339,22 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     }
     NSArray *xy = [v componentsSeparatedByString:@","];
     if (xy.count != 2) return CGPointMake(0.5, dy);
-    CGFloat x = [xy[0] doubleValue];
-    CGFloat y = [xy[1] doubleValue];
-    x = MAX(0.0, MIN(1.0, x));
-    y = MAX(0.0, MIN(1.0, y));
-    return CGPointMake(x, y);
+    return CGPointMake(MAX(0, MIN(1, [xy[0] doubleValue])),
+                       MAX(0, MIN(1, [xy[1] doubleValue])));
 }
 
 - (void)bindAction:(UIButton *)btn key:(NSString *)key {
     SEL sel = NULL;
     if ([key isEqualToString:@"paste"])         sel = @selector(onPaste);
-    else if ([key isEqualToString:@"activate"])   sel = @selector(onActivate);
-    else if ([key isEqualToString:@"trial"])      sel = @selector(onTrial);
-    else if ([key isEqualToString:@"cancel"])     sel = @selector(onCancel);
+    else if ([key isEqualToString:@"activate"]) sel = @selector(onActivate);
+    else if ([key isEqualToString:@"trial"])    sel = @selector(onTrial);
+    else if ([key isEqualToString:@"cancel"])   sel = @selector(onCancel);
     if (sel) [btn addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
 }
 
 - (void)onPaste {
     NSString *s = [UIPasteboard generalPasteboard].string ?: @"";
-    NSString *clean = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    _input.text = clean;
+    _input.text = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     _tip.text = @"已粘贴";
     _tip.textColor = [UIColor colorWithRed:0.3 green:0.8 blue:0.45 alpha:1];
 }
@@ -403,16 +369,16 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     _tip.text = @"验证中…";
     _tip.textColor = _subCol;
 
-    __weak typeof(self) weakSelf = self;
+    __weak typeof(self) ws = self;
     [[KamiHeartbeat shared] activateWithCardKey:key completion:^(BOOL ok, NSString *msg) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
+        __strong typeof(ws) self2 = ws;
+        if (!self2) return;
         if (ok) {
             KamiResetPresenting();
-            [self dismissViewControllerAnimated:YES completion:nil];
+            [self2 dismissViewControllerAnimated:YES completion:nil];
         } else {
-            self->_tip.text = msg ?: @"激活失败";
-            self->_tip.textColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
+            self2->_tip.text = msg ?: @"激活失败";
+            self2->_tip.textColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
         }
     }];
 }
@@ -421,16 +387,16 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     _tip.text = @"申请试用中…";
     _tip.textColor = _subCol;
 
-    __weak typeof(self) weakSelf = self;
+    __weak typeof(self) ws = self;
     [[KamiHeartbeat shared] trialWithCompletion:^(BOOL ok, NSString *msg) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
+        __strong typeof(ws) self2 = ws;
+        if (!self2) return;
         if (ok) {
             KamiResetPresenting();
-            [self dismissViewControllerAnimated:YES completion:nil];
+            [self2 dismissViewControllerAnimated:YES completion:nil];
         } else {
-            self->_tip.text = msg ?: @"试用失败";
-            self->_tip.textColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
+            self2->_tip.text = msg ?: @"试用失败";
+            self2->_tip.textColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
         }
     }];
 }
@@ -438,7 +404,6 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
 - (void)onCancel {
     KamiUIConfig *cfg = [KamiUIConfig shared];
     if (cfg.exitOnCancel) {
-        NSLog(@"[Kami] cancel -> exit");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ exit(0); });
     } else {
@@ -467,60 +432,59 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     KamiHeartbeat *hb = [KamiHeartbeat shared];
     if (hb.status == KamiStatusActive) return;
     if (hb.status == KamiStatusActivating) return;
-
-    // 防止重复弹窗
-    if (gPresenting) {
-        NSLog(@"[Kami] verify UI already presenting, skip");
-        return;
-    }
+    if (gPresenting) return;
     gPresenting = YES;
 
     [[KamiUIConfig shared] refreshFromServer:hb.serverBase];
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self showVerifyUI];
     });
 }
 
 + (void)showVerifyUI {
-    UIWindow *win = [self keyWindow];
-    if (!win || !win.rootViewController) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ [self showVerifyUI]; });
-        return;
-    }
-
-    KamiLicenseVC *vc = [[KamiLicenseVC alloc] init];
-    vc.modalPresentationStyle = UIModalPresentationFullScreen;
-
-    UIViewController *top = win.rootViewController;
-    while (top.presentedViewController) top = top.presentedViewController;
-
-    NSLog(@"[Kami] presenting verify UI");
-    [top presentViewController:vc animated:NO completion:^{
-        // 弹窗展示后不重置，等用户操作
-    }];
+    // 一律用自建 UIWindow —— 这样不依赖宿主 App 的 VC 结构，任何 App 都能弹
+    [self showInOwnWindow];
 }
 
-+ (UIWindow *)keyWindow {
-    UIWindow *win = nil;
++ (void)showInOwnWindow {
+    UIWindowScene *scene = [self activeWindowScene];
+
+    KamiLicenseVC *vc = [[KamiLicenseVC alloc] init];
+
+    UIWindow *w = nil;
+    if (scene && @available(iOS 13.0, *)) {
+        w = [[UIWindow alloc] initWithWindowScene:scene];
+    } else {
+        w = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    }
+
+    w.frame = [UIScreen mainScreen].bounds;
+    w.windowLevel = UIWindowLevelAlert + 5;   // 盖过一切
+    w.backgroundColor = [UIColor blackColor];
+    w.rootViewController = vc;
+    w.hidden = NO;
+    [w makeKeyAndVisible];
+
+    gOverlayWindow = w;
+
+    NSLog(@"[Kami] ✅ verify UI shown in own window (scene=%@)",
+          scene ? NSStringFromClass([scene class]) : @"nil");
+}
+
++ (UIWindowScene *)activeWindowScene {
     if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-            UIWindowScene *ws = (UIWindowScene *)scene;
-            for (UIWindow *w in ws.windows) {
-                if (w.isKeyWindow) { win = w; break; }
-            }
-            if (win) break;
+        UIWindowScene *fallback = nil;
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+            UIWindowScene *ws = (UIWindowScene *)sc;
+            if (ws.activationState == UISceneActivationStateForegroundActive) return ws;
+            if (!fallback) fallback = ws;
         }
+        return fallback;
     }
-    if (!win) {
-        NSArray *ws = [UIApplication sharedApplication].windows;
-        for (UIWindow *w in ws) { if (w.isKeyWindow) { win = w; break; } }
-        if (!win && ws.count > 0) win = ws.firstObject;
-    }
-    return win;
+    return nil;
 }
 
 @end
@@ -528,4 +492,3 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
 void KamiLicensePresent(void) {
     [KamiLicenseUI presentIfNeeded];
 }
-
