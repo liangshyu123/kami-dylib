@@ -33,11 +33,14 @@ typedef NS_ENUM(NSInteger, KamiStatus) {
 /// 状态变化回调（main queue 派发），注入方在此控制功能开关
 @property (nonatomic, copy, nullable) void (^onStatusChange)(KamiStatus status);
 
-/// 服务器地址（默认 https://km.47.254.47.138.nip.io）
+/// 服务器地址（默认 https://www.liangshukeji.uno）
 @property (nonatomic, copy) NSString *serverBase;
 
 /// 当前设备 UDID / 设备标识
 @property (nonatomic, readonly) NSString *device;
+
+/// 本地是否有有效 token（用于判断是否需要重新验证）
+@property (nonatomic, readonly) BOOL hasToken;
 
 /// 心跳间隔（秒），默认 30；激活/心跳时会被后台下发的 hb_interval 覆盖
 @property (nonatomic, assign) NSTimeInterval hbInterval;

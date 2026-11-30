@@ -2,7 +2,7 @@
 //  KamiHeartbeat.m
 //  卡密验证插件（arm64 iOS dylib）— 最终版，协议已实测通过
 //
-//  后台：https://km.47.254.47.138.nip.io（km-verify，已关闭签名校验）
+//  后台：https://www.liangshukeji.uno（km-verify，已关闭签名校验）
 //
 //  激活： POST /api/activate
 //        {"appKey","appSecret","key","deviceId","deviceName"}
@@ -15,9 +15,14 @@
 //
 
 #import "KamiHeartbeat.h"
+#import "KamiUIConfig.h"
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonCrypto.h>
+#import <Security/Security.h>
 #import <sys/sysctl.h>
+
+// 由 KamiLicenseUI.m 提供
+void KamiLicensePresent(void);
 
 // ============================================================
 // 应用密钥（管理台「我的应用 → 查看密钥」）
@@ -84,6 +89,44 @@ static NSDictionary *KamiJSON(NSData *data) {
     return nil;
 }
 
+#pragma mark - 网络（跳过 ATS / 证书校验）
+
+@interface KamiNet : NSObject <NSURLSessionDelegate>
++ (NSURLSession *)sharedSession;
+@end
+
+@implementation KamiNet
+
++ (NSURLSession *)sharedSession {
+    static NSURLSession *s = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+        cfg.timeoutIntervalForRequest = 15.0;
+        cfg.timeoutIntervalForResource = 20.0;
+        KamiNet *delegate = [[KamiNet alloc] init];
+        s = [NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:nil];
+    });
+    return s;
+}
+
+- (void)URLSession:(NSURLSession *)session
+didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completionHandler {
+
+    if ([challenge.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust]) {
+        SecTrustRef trust = challenge.protectionSpace.serverTrust;
+        if (trust) {
+            NSURLCredential *cred = [NSURLCredential credentialForTrust:trust];
+            completionHandler(NSURLSessionAuthChallengeUseCredential, cred);
+            return;
+        }
+    }
+    completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+
+@end
+
 #pragma mark -
 
 @interface KamiHeartbeat ()
@@ -102,6 +145,11 @@ static NSDictionary *KamiJSON(NSData *data) {
 - (void)post:(NSString *)path
         body:(NSDictionary *)body
   completion:(void (^)(BOOL ok, NSDictionary * _Nullable resp, NSString * _Nullable err))completion;
+- (void)tryHosts:(NSArray *)hosts
+           index:(NSUInteger)idx
+            path:(NSString *)path
+            body:(NSDictionary *)body
+      completion:(void (^)(BOOL ok, NSDictionary * _Nullable resp, NSString * _Nullable err))completion;
 - (void)markTrialUsed;
 - (void)doHeartbeat:(void (^)(BOOL))completion;
 @end
@@ -119,7 +167,8 @@ static NSDictionary *KamiJSON(NSData *data) {
     if (self = [super init]) {
         _status = KamiStatusUnactivated;
         _expires = 0;
-        _serverBase = @"https://km.47.254.47.138.nip.io";
+        // 新域名（国内可访问，已配 SSL）
+        _serverBase = @"https://www.liangshukeji.uno";
         _device = KamiDeviceId();
         _hbInterval = KAMI_HB_INTERVAL;
         _failCount = 0;
@@ -172,26 +221,62 @@ static NSDictionary *KamiJSON(NSData *data) {
         body:(NSDictionary *)body
   completion:(void (^)(BOOL ok, NSDictionary * _Nullable resp, NSString * _Nullable err))completion {
 
-    NSString *urlStr = [NSString stringWithFormat:@"%@%@", _serverBase, path];
+    // 只走新域名（已配 SSL，国内可访问）
+    NSArray *hosts = @[ @"https://www.liangshukeji.uno" ];
+    [self tryHosts:hosts index:0 path:path body:body completion:completion];
+}
+
+- (void)tryHosts:(NSArray *)hosts
+           index:(NSUInteger)idx
+            path:(NSString *)path
+            body:(NSDictionary *)body
+      completion:(void (^)(BOOL ok, NSDictionary * _Nullable resp, NSString * _Nullable err))completion {
+
+    if (idx >= hosts.count) {
+        completion(NO, nil, @"网络连接失败，请检查网络");
+        return;
+    }
+
+    NSString *base = hosts[idx];
+    NSString *urlStr = [NSString stringWithFormat:@"%@%@", base, path];
     NSURL *url = [NSURL URLWithString:urlStr];
     if (!url) { completion(NO, nil, @"地址无效"); return; }
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                  timeoutInterval:10.0];
+                                                  timeoutInterval:12.0];
     req.HTTPMethod = @"POST";
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    [req setValue:[url host] forHTTPHeaderField:@"Host"];
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
 
-    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:
+    NSLog(@"[Kami] trying %@", urlStr);
+
+    NSURLSession *sess = [KamiNet sharedSession];
+    __weak typeof(self) weakSelf = self;
+    [[sess dataTaskWithRequest:req completionHandler:
       ^(NSData *data, NSURLResponse *resp, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+
         if (error) {
-            completion(NO, nil, [error localizedDescription] ?: @"网络错误");
+            NSLog(@"[Kami] %@ failed: %@", base, [error localizedDescription]);
+            // 换个地址重试
+            [self tryHosts:hosts index:idx + 1 path:path body:body completion:completion];
             return;
         }
+
         NSDictionary *json = KamiJSON(data);
-        if (!json) { completion(NO, nil, @"响应格式异常"); return; }
+        if (!json) {
+            NSLog(@"[Kami] %@ bad response", base);
+            [self tryHosts:hosts index:idx + 1 path:path body:body completion:completion];
+            return;
+        }
+
+        // 成功后记住这个可用地址
+        self.serverBase = base;
+
         if ([json[@"ok"] boolValue]) {
             completion(YES, json, nil);
         } else {
@@ -300,12 +385,24 @@ static NSDictionary *KamiJSON(NSData *data) {
 #pragma mark - 心跳
 
 - (BOOL)restoreAndStartHeartbeat {
+    // 有 token 且未过期 → 直接恢复，不弹窗
     if (_token.length) {
+        // 本地记录的到期时间还在未来 → 有效
+        if (_expires > 0 && _expires < [[NSDate date] timeIntervalSince1970]) {
+            NSLog(@"[Kami] local token expired, need re-activate");
+            _token = nil;
+            [self saveState];
+            return NO;
+        }
         [self setStatus:KamiStatusActive];
         [self startHeartbeat];
         return YES;
     }
     return NO;
+}
+
+- (BOOL)hasToken {
+    return _token.length > 0;
 }
 
 - (void)startHeartbeat {
@@ -351,33 +448,34 @@ static NSDictionary *KamiJSON(NSData *data) {
             [self setStatus:KamiStatusActive];
         } else {
             NSString *code = resp[@"error"][@"code"];
-            if ([code isEqualToString:@"EXPIRED"] ||
-                [code isEqualToString:@"KEY_REVOKED"] ||
-                [code isEqualToString:@"SESSION_INVALID"] ||
-                [code isEqualToString:@"DEVICE_MISMATCH"] ||
-                [code isEqualToString:@"NO_TOKEN"]) {
+
+            // 只有「真正失效」才处理；网络问题不动本地状态
+            BOOL hardExpired = [code isEqualToString:@"EXPIRED"];
+            BOOL banned = [code isEqualToString:@"KEY_REVOKED"] ||
+                          [code isEqualToString:@"DEVICE_MISMATCH"] ||
+                          [code isEqualToString:@"SESSION_INVALID"];
+
+            if (hardExpired || banned) {
                 self.failCount = 0;
-                if ([code isEqualToString:@"EXPIRED"]) {
-                    [self setStatus:KamiStatusExpired];
-                } else {
-                    [self setStatus:KamiStatusSuspended];
-                }
-                // 硬失败直接退出，防止被封禁后继续白嫖
-                NSLog(@"[Kami] hard fail: %@ -> exit", code);
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{
-                    exit(0);
-                });
-            } else {
-                self.failCount += 1;
-                if (self.failCount >= 3) {
-                    [self setStatus:KamiStatusSuspended];
-                    NSLog(@"[Kami] heartbeat failed 3 times -> exit");
+                [self setStatus:hardExpired ? KamiStatusExpired : KamiStatusSuspended];
+
+                KamiUIConfig *cfg = [KamiUIConfig shared];
+                if (cfg.exitOnHeartbeatFail) {
+                    NSLog(@"[Kami] hard fail: %@ -> exit", code);
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                                   dispatch_get_main_queue(), ^{
-                        exit(0);
-                    });
+                                   dispatch_get_main_queue(), ^{ exit(0); });
+                } else {
+                    // 不退出，但标记需要重新验证
+                    self.token = nil;
+                    [self saveState];
+                    [self stopHeartbeat];
+                    dispatch_async(dispatch_get_main_queue(), ^{ KamiLicensePresent(); });
                 }
+            } else {
+                // 网络错误 / 服务器 5xx / NO_TOKEN 等软失败：
+                // 不清 token，不影响本地「已激活」状态（试用 1 小时内可正常进出）
+                self.failCount += 1;
+                NSLog(@"[Kami] heartbeat soft fail (%@) x%lu", code, (unsigned long)self.failCount);
             }
         }
         if (completion) completion(ok);

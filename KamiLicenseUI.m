@@ -1,6 +1,6 @@
 //
 //  KamiLicenseUI.m
-//  全屏卡密验证界面：封面图 + 输入 + 粘贴 + 试用 + 取消即退出
+//  全屏验证界面：背景图 + 可配置按钮 + 显示到期时间
 //
 
 #import "KamiHeartbeat.h"
@@ -9,54 +9,62 @@
 
 @interface KamiLicenseUI : NSObject
 + (void)presentIfNeeded;
++ (void)showVerifyUI;
 @end
 
 @interface KamiLicenseVC : UIViewController <UITextFieldDelegate>
-@property (nonatomic, strong) UIScrollView *scroll;
 @end
 
 @implementation KamiLicenseVC {
     UITextField *_input;
     UILabel     *_tip;
+    UIImageView *_bg;
+    UIView      *_overlay;
+    BOOL        _dark;
+    UIColor     *_accent;
+    UIColor     *_textCol;
+    UIColor     *_subCol;
+    UIColor     *_boxCol;
+}
+
+// 解析 #RRGGBB 颜色
+static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
+    if (![hex isKindOfClass:[NSString class]] || hex.length < 7) return fallback;
+    NSString *h = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    if (h.length != 6) return fallback;
+    unsigned int r = 0, g = 0, b = 0;
+    NSScanner *sc = [NSScanner scannerWithString:h];
+    unsigned int val = 0;
+    if (![sc scanHexInt:&val]) return fallback;
+    r = (val >> 16) & 0xFF; g = (val >> 8) & 0xFF; b = val & 0xFF;
+    return [UIColor colorWithRed:r/255.0 green:g/255.0 blue:b/255.0 alpha:1.0];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
 
     KamiUIConfig *cfg = [KamiUIConfig shared];
-    BOOL dark = ![cfg.theme isEqualToString:@"light"];
+    KamiHeartbeat *hb  = [KamiHeartbeat shared];
 
-    UIColor *bg      = dark ? [UIColor colorWithRed:0.07 green:0.07 blue:0.09 alpha:1.0]
-                            : [UIColor whiteColor];
-    UIColor *textCol = dark ? [UIColor whiteColor] : [UIColor blackColor];
-    UIColor *subCol  = dark ? [UIColor colorWithWhite:0.65 alpha:1.0]
-                            : [UIColor colorWithWhite:0.35 alpha:1.0];
-    UIColor *boxCol  = dark ? [UIColor colorWithWhite:0.17 alpha:1.0]
-                            : [UIColor colorWithWhite:0.95 alpha:1.0];
-    UIColor *accent  = [UIColor colorWithRed:0.15 green:0.53 blue:1.0 alpha:1.0];
+    _dark    = ![cfg.theme isEqualToString:@"light"];
+    _accent  = KamiColor(cfg.accentColor, [UIColor colorWithRed:0.15 green:0.47 blue:0.95 alpha:1.0]);
+    _textCol = _dark ? [UIColor whiteColor] : [UIColor blackColor];
+    _subCol  = _dark ? [UIColor colorWithWhite:0.72 alpha:1.0] : [UIColor colorWithWhite:0.35 alpha:1.0];
+    _boxCol  = _dark ? [UIColor colorWithWhite:0.18 alpha:0.85] : [UIColor colorWithWhite:0.96 alpha:0.9];
 
-    self.view.backgroundColor = bg;
+    self.view.backgroundColor = _dark ? [UIColor colorWithRed:0.07 green:0.07 blue:0.09 alpha:1.0]
+                                      : [UIColor whiteColor];
 
-    UIScrollView *sv = [[UIScrollView alloc] initWithFrame:self.view.bounds];
-    sv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addSubview:sv];
-    self.scroll = sv;
-
-    CGFloat W = self.view.bounds.size.width;
-    CGFloat pad = 24;
-    CGFloat y = 60;
-
-    // ---- 封面图 ----
+    // ---- 封面图（F 方案：显示在布局上方，不铺满全屏）----
     if (cfg.coverUrl.length) {
-        UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 0)];
-        cover.contentMode = UIViewContentModeScaleAspectFill;
-        cover.clipsToBounds = YES;
-        cover.layer.cornerRadius = 14;
-        cover.backgroundColor = boxCol;
-        cover.tag = 9001;
-        [sv addSubview:cover];
+        CGFloat coverH = cfg.coverHeight > 0 ? cfg.coverHeight : 200;
+        _bg = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, coverH)];
+        _bg.contentMode = UIViewContentModeScaleAspectFill;
+        _bg.clipsToBounds = YES;
+        _bg.backgroundColor = _boxCol;
+        _bg.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [self.view addSubview:_bg];
 
-        // 异步加载，但要处理 http 的 ATS 问题（服务器是 https）
         NSURL *imgUrl = [NSURL URLWithString:cfg.coverUrl];
         if (imgUrl) {
             dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -65,35 +73,57 @@
                 UIImage *img = [UIImage imageWithData:d];
                 if (!img) return;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    cover.image = img;
-                    CGFloat h = (W - pad*2) * (img.size.height / MAX(img.size.width, 1));
-                    h = MIN(h, 220);
-                    cover.frame = CGRectMake(pad, y, W - pad*2, h);
+                    [UIView transitionWithView:self->_bg duration:0.25
+                                       options:UIViewAnimationOptionTransitionCrossDissolve
+                                    animations:^{ self->_bg.image = img; }
+                                    completion:nil];
                 });
             });
         }
-        y += 200;
     }
 
-    // ---- 标题 ----
+    // ---- 内容区 ----
+    UIScrollView *sv = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+    sv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    sv.backgroundColor = [UIColor clearColor];
+    [self.view addSubview:sv];
+
+    CGFloat W = self.view.bounds.size.width;
+    CGFloat pad = 26;
+    CGFloat y = 0;
+
+    // 全屏背景时，内容从中间开始
+    if (cfg.coverFullScreen && cfg.coverUrl.length) {
+        y = 140;
+    } else if (cfg.coverUrl.length) {
+        // 非全屏：顶部留出图片高度
+        y = cfg.coverHeight + 20;
+    } else {
+        y = 80;
+    }
+
+    // 标题
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 34)];
     title.text = cfg.title ?: @"请输入卡密";
-    title.font = [UIFont boldSystemFontOfSize:24];
-    title.textColor = textCol;
+    title.font = [UIFont boldSystemFontOfSize:26];
+    title.textColor = _textCol;
     title.textAlignment = NSTextAlignmentCenter;
+    title.adjustsFontSizeToFitWidth = YES;
     [sv addSubview:title];
-    y += 42;
+    y += 44;
 
-    // ---- 副标题 ----
-    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 22)];
-    sub.text = cfg.subtitle ?: @"";
-    sub.font = [UIFont systemFontOfSize:14];
-    sub.textColor = subCol;
-    sub.textAlignment = NSTextAlignmentCenter;
-    [sv addSubview:sub];
-    y += 36;
+    // 副标题
+    if (cfg.subtitle.length) {
+        UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 22)];
+        sub.text = cfg.subtitle;
+        sub.font = [UIFont systemFontOfSize:14];
+        sub.textColor = _subCol;
+        sub.textAlignment = NSTextAlignmentCenter;
+        [sv addSubview:sub];
+        y += 32;
+    }
 
-    // ---- 公告 ----
+    // 公告 + 联系方式
     if (cfg.notice.length || cfg.contact.length) {
         NSMutableString *n = [NSMutableString string];
         if (cfg.notice.length) [n appendString:cfg.notice];
@@ -101,28 +131,52 @@
             if (n.length) [n appendString:@"\n"];
             [n appendString:cfg.contact];
         }
-        UILabel *notice = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 60)];
+        UILabel *notice = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 0)];
         notice.text = n;
         notice.font = [UIFont systemFontOfSize:13];
-        notice.textColor = subCol;
+        notice.textColor = _subCol;
         notice.textAlignment = NSTextAlignmentCenter;
         notice.numberOfLines = 0;
         [notice sizeToFit];
         notice.frame = CGRectMake(pad, y, W - pad*2, notice.frame.size.height);
         [sv addSubview:notice];
-        y += notice.frame.size.height + 20;
+        y += notice.frame.size.height + 18;
     }
 
-    // ---- 输入框 ----
-    _input = [[UITextField alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 50)];
-    _input.placeholder = @"输入卡密";
+    // 到期时间提示
+    if (cfg.showExpire && hb.expires > 0) {
+        NSDate *expDate = [NSDate dateWithTimeIntervalSince1970:hb.expires];
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyy-MM-dd HH:mm";
+        NSInteger left = (NSInteger)(hb.expires - [[NSDate date] timeIntervalSince1970]);
+        NSString *leftText = @"";
+        if (left > 0) {
+            NSInteger h = left / 3600, m = (left % 3600) / 60;
+            leftText = h > 0 ? [NSString stringWithFormat:@"剩余 %ld 小时 %ld 分", (long)h, (long)m]
+                             : [NSString stringWithFormat:@"剩余 %ld 分钟", (long)m];
+        }
+        UILabel *exp = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 0)];
+        exp.text = [NSString stringWithFormat:@"到期时间：%@  %@", [df stringFromDate:expDate], leftText];
+        exp.font = [UIFont systemFontOfSize:12];
+        exp.textColor = _subCol;
+        exp.textAlignment = NSTextAlignmentCenter;
+        exp.numberOfLines = 0;
+        [exp sizeToFit];
+        exp.frame = CGRectMake(pad, y, W - pad*2, exp.frame.size.height);
+        [sv addSubview:exp];
+        y += exp.frame.size.height + 14;
+    }
+
+    // 输入框
+    _input = [[UITextField alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 52)];
     _input.font = [UIFont systemFontOfSize:16];
-    _input.textColor = textCol;
-    _input.backgroundColor = boxCol;
-    _input.layer.cornerRadius = 10;
+    _input.textColor = _textCol;
+    _input.backgroundColor = _boxCol;
+    _input.layer.cornerRadius = 12;
     _input.layer.borderWidth = 1;
-    _input.layer.borderColor = [UIColor colorWithWhite:0.3 alpha:1].CGColor;
-    _input.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 50)];
+    _input.layer.borderColor = (_dark ? [UIColor colorWithWhite:1 alpha:0.18]
+                                      : [UIColor colorWithWhite:0 alpha:0.12]).CGColor;
+    _input.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 52)];
     _input.leftViewMode = UITextFieldViewModeAlways;
     _input.clearButtonMode = UITextFieldViewModeWhileEditing;
     _input.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -131,60 +185,65 @@
     _input.delegate = self;
     _input.attributedPlaceholder = [[NSAttributedString alloc]
         initWithString:@"输入卡密"
-            attributes:@{NSForegroundColorAttributeName: subCol}];
+            attributes:@{NSForegroundColorAttributeName: _subCol}];
+    _input.returnKeyType = UIReturnKeyGo;
     [sv addSubview:_input];
-    y += 64;
+    y += 66;
 
-    // ---- 提示 ----
+    // 提示
     _tip = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 20)];
-    _tip.font = [UIFont systemFontOfSize:12];
-    _tip.textColor = [UIColor colorWithRed:1 green:0.3 blue:0.3 alpha:1];
+    _tip.font = [UIFont systemFontOfSize:12.5];
     _tip.textAlignment = NSTextAlignmentCenter;
     [sv addSubview:_tip];
-    y += 28;
+    y += 30;
 
-    // ---- 粘贴按钮 ----
-    UIButton *paste = [self makeButton:@"粘贴卡密" y:y color:boxCol textColor:textCol W:W pad:pad];
-    [paste addTarget:self action:@selector(onPaste) forControlEvents:UIControlEventTouchUpInside];
-    [sv addSubview:paste];
-    y += 60;
+    // ---- 按钮 ----
+    if (cfg.pasteEnabled) {
+        UIButton *paste = [self makeButton:cfg.pasteBtn ?: @"粘贴卡密"
+                                         y:y bg:_boxCol fg:_textCol W:W pad:pad];
+        [paste addTarget:self action:@selector(onPaste) forControlEvents:UIControlEventTouchUpInside];
+        [sv addSubview:paste];
+        y += 60;
+    }
 
-    // ---- 激活按钮 ----
-    UIButton *act = [self makeButton:(cfg.activateBtn ?: @"激活并进入") y:y color:accent textColor:[UIColor whiteColor] W:W pad:pad];
-    act.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-    [act addTarget:self action:@selector(onActivate) forControlEvents:UIControlEventTouchUpInside];
-    [sv addSubview:act];
-    y += 64;
+    {
+        UIButton *act = [self makeButton:cfg.activateBtn ?: @"激活并进入"
+                                       y:y bg:_accent fg:[UIColor whiteColor] W:W pad:pad];
+        act.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+        [act addTarget:self action:@selector(onActivate) forControlEvents:UIControlEventTouchUpInside];
+        [sv addSubview:act];
+        y += 64;
+    }
 
-    // ---- 试用按钮 ----
-    KamiHeartbeat *hb = [KamiHeartbeat shared];
     if (cfg.trialEnabled) {
         NSString *tt = [hb isTrialUsed] ? @"已试用过" : (cfg.trialBtn ?: @"免费试用 1 小时");
-        UIButton *trial = [self makeButton:tt y:y color:boxCol textColor:accent W:W pad:pad];
-        trial.titleLabel.font = [UIFont systemFontOfSize:16];
+        UIButton *trial = [self makeButton:tt y:y bg:_boxCol fg:_accent W:W pad:pad];
         [trial addTarget:self action:@selector(onTrial) forControlEvents:UIControlEventTouchUpInside];
         [sv addSubview:trial];
         y += 60;
     }
 
-    // ---- 取消按钮 ----
-    UIButton *cancel = [self makeButton:(cfg.cancelBtn ?: @"取消") y:y color:[UIColor clearColor] textColor:subCol W:W pad:pad];
-    cancel.titleLabel.font = [UIFont systemFontOfSize:15];
-    [cancel addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
-    [sv addSubview:cancel];
-    y += 60;
+    if (cfg.cancelEnabled) {
+        UIButton *cancel = [self makeButton:cfg.cancelBtn ?: @"取消"
+                                         y:y bg:[UIColor clearColor] fg:_subCol W:W pad:pad];
+        cancel.titleLabel.font = [UIFont systemFontOfSize:15];
+        [cancel addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
+        [sv addSubview:cancel];
+        y += 56;
+    }
 
     sv.contentSize = CGSizeMake(W, y + 40);
 }
 
-- (UIButton *)makeButton:(NSString *)title y:(CGFloat)y color:(UIColor *)bg textColor:(UIColor *)fg W:(CGFloat)W pad:(CGFloat)pad {
+- (UIButton *)makeButton:(NSString *)title y:(CGFloat)y bg:(UIColor *)bg fg:(UIColor *)fg
+                       W:(CGFloat)W pad:(CGFloat)pad {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    b.frame = CGRectMake(pad, y, W - pad*2, 50);
+    b.frame = CGRectMake(pad, y, W - pad*2, 52);
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:fg forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:16];
+    b.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
     b.backgroundColor = bg;
-    b.layer.cornerRadius = 10;
+    b.layer.cornerRadius = 12;
     b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     return b;
 }
@@ -194,45 +253,45 @@
     NSString *clean = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     _input.text = clean;
     _tip.text = @"已粘贴";
-    _tip.textColor = [UIColor colorWithRed:0.3 green:0.8 blue:0.4 alpha:1];
+    _tip.textColor = [UIColor colorWithRed:0.3 green:0.8 blue:0.45 alpha:1];
 }
 
 - (void)onActivate {
     NSString *key = [_input.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!key.length) {
         _tip.text = @"卡密不能为空";
-        _tip.textColor = [UIColor colorWithRed:1 green:0.3 blue:0.3 alpha:1];
+        _tip.textColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
         return;
     }
     _tip.text = @"验证中…";
-    _tip.textColor = [UIColor colorWithWhite:0.6 alpha:1];
+    _tip.textColor = _subCol;
 
     __weak typeof(self) weakSelf = self;
     [[KamiHeartbeat shared] activateWithCardKey:key completion:^(BOOL ok, NSString *msg) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (ok) {
-            [self dismissAndContinue];
+            [self dismissViewControllerAnimated:YES completion:nil];
         } else {
             self->_tip.text = msg ?: @"激活失败";
-            self->_tip.textColor = [UIColor colorWithRed:1 green:0.3 blue:0.3 alpha:1];
+            self->_tip.textColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
         }
     }];
 }
 
 - (void)onTrial {
     _tip.text = @"申请试用中…";
-    _tip.textColor = [UIColor colorWithWhite:0.6 alpha:1];
+    _tip.textColor = _subCol;
 
     __weak typeof(self) weakSelf = self;
     [[KamiHeartbeat shared] trialWithCompletion:^(BOOL ok, NSString *msg) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (ok) {
-            [self dismissAndContinue];
+            [self dismissViewControllerAnimated:YES completion:nil];
         } else {
             self->_tip.text = msg ?: @"试用失败";
-            self->_tip.textColor = [UIColor colorWithRed:1 green:0.3 blue:0.3 alpha:1];
+            self->_tip.textColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
         }
     }];
 }
@@ -240,28 +299,22 @@
 - (void)onCancel {
     KamiUIConfig *cfg = [KamiUIConfig shared];
     if (cfg.exitOnCancel) {
-        // 直接退出 App，防止跳过验证白嫖
-        NSLog(@"[Kami] cancel pressed -> exit app");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            exit(0);
-        });
+        NSLog(@"[Kami] cancel -> exit");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ exit(0); });
     } else {
-        [self dismissAndContinue];
+        [self dismissViewControllerAnimated:YES completion:nil];
     }
-}
-
-- (void)dismissAndContinue {
-    NSLog(@"[Kami] verification passed, dismissing");
-    [self dismissViewControllerAnimated:YES completion:^{
-        NSLog(@"[Kami] ready to use");
-    }];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [textField resignFirstResponder];
     [self onActivate];
     return YES;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self.view endEditing:YES];
 }
 
 @end
@@ -277,35 +330,28 @@
 
     [[KamiUIConfig shared] refreshFromServer:hb.serverBase];
 
-    // 稍等一下，让配置拉回来后弹窗
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [self showFullScreen];
+        [self showVerifyUI];
     });
 }
 
-+ (void)showFullScreen {
++ (void)showVerifyUI {
     UIWindow *win = [self keyWindow];
     if (!win || !win.rootViewController) {
-        NSLog(@"[Kami] no window, retry");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [self showFullScreen];
-        });
+                       dispatch_get_main_queue(), ^{ [self showVerifyUI]; });
         return;
     }
 
     KamiLicenseVC *vc = [[KamiLicenseVC alloc] init];
     vc.modalPresentationStyle = UIModalPresentationFullScreen;
-    vc.view.backgroundColor = [UIColor blackColor];
 
     UIViewController *top = win.rootViewController;
     while (top.presentedViewController) top = top.presentedViewController;
 
-    NSLog(@"[Kami] presenting fullscreen verify VC");
-    [top presentViewController:vc animated:NO completion:^{
-        NSLog(@"[Kami] verify VC presented");
-    }];
+    NSLog(@"[Kami] presenting verify UI");
+    [top presentViewController:vc animated:NO completion:nil];
 }
 
 + (UIWindow *)keyWindow {
@@ -322,9 +368,7 @@
     }
     if (!win) {
         NSArray *ws = [UIApplication sharedApplication].windows;
-        for (UIWindow *w in ws) {
-            if (w.isKeyWindow) { win = w; break; }
-        }
+        for (UIWindow *w in ws) { if (w.isKeyWindow) { win = w; break; } }
         if (!win && ws.count > 0) win = ws.firstObject;
     }
     return win;

@@ -21,18 +21,25 @@
 
 - (instancetype)init {
     if (self = [super init]) {
-        _title         = @"请输入卡密激活";
-        _subtitle      = @"请粘贴或输入你的卡密";
-        _notice        = @"";
-        _contact       = @"";
-        _coverUrl      = @"";
-        _pasteBtn      = @"粘贴";
-        _trialBtn      = @"试用 1 小时";
-        _activateBtn   = @"激活";
-        _cancelBtn     = @"取消";
-        _trialEnabled  = YES;
-        _exitOnCancel  = YES;
-        _theme         = @"dark";
+        _title          = @"请输入卡密激活";
+        _subtitle       = @"请粘贴或输入你的卡密";
+        _notice         = @"";
+        _contact        = @"";
+        _coverUrl       = @"";
+        _coverFullScreen= NO;
+        _coverHeight    = 200;
+        _pasteBtn       = @"粘贴卡密";
+        _trialBtn       = @"免费试用 1 小时";
+        _activateBtn    = @"激活并进入";
+        _cancelBtn      = @"取消";
+        _trialEnabled   = YES;
+        _pasteEnabled   = YES;
+        _cancelEnabled  = YES;
+        _accentColor    = @"#2563eb";
+        _theme          = @"dark";
+        _exitOnCancel       = YES;
+        _exitOnHeartbeatFail= NO;
+        _showExpire         = YES;
         [self loadCache];
     }
     return self;
@@ -41,7 +48,7 @@
 - (void)setString:(id)val forKey:(NSString *)key {
     if (![val isKindOfClass:[NSString class]]) return;
     NSString *str = (NSString *)val;
-    if (str.length == 0 && ![key isEqualToString:@"notice"]) return;
+    if (str.length == 0 && ![key isEqualToString:@"notice"] && ![key isEqualToString:@"contact"]) return;
 
     if ([key isEqualToString:@"title"])            _title = [str copy];
     else if ([key isEqualToString:@"subtitle"])    _subtitle = [str copy];
@@ -52,6 +59,7 @@
     else if ([key isEqualToString:@"trialBtn"])    _trialBtn = [str copy];
     else if ([key isEqualToString:@"activateBtn"]) _activateBtn = [str copy];
     else if ([key isEqualToString:@"cancelBtn"])   _cancelBtn = [str copy];
+    else if ([key isEqualToString:@"accentColor"]) _accentColor = [str copy];
     else if ([key isEqualToString:@"theme"])       _theme = [str copy];
 }
 
@@ -64,7 +72,7 @@
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                  timeoutInterval:6.0];
+                                                  timeoutInterval:8.0];
     req.HTTPMethod = @"GET";
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 
@@ -73,7 +81,10 @@
       ^(NSData *data, NSURLResponse *resp, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        if (error || !data.length) return;
+        if (error || !data.length) {
+            NSLog(@"[Kami] ui config fetch failed: %@", error);
+            return;
+        }
 
         NSDictionary *json = nil;
         @try {
@@ -94,14 +105,20 @@
         [self setString:d[@"trialBtn"]    forKey:@"trialBtn"];
         [self setString:d[@"activateBtn"] forKey:@"activateBtn"];
         [self setString:d[@"cancelBtn"]   forKey:@"cancelBtn"];
+        [self setString:d[@"accentColor"] forKey:@"accentColor"];
         [self setString:d[@"theme"]       forKey:@"theme"];
 
-        id te = d[@"trialEnabled"];
-        if ([te isKindOfClass:[NSNumber class]]) self.trialEnabled = [(NSNumber *)te boolValue];
+        id v;
+        if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) self.trialEnabled  = [v boolValue];
+        if ((v = d[@"pasteEnabled"])      && [v isKindOfClass:[NSNumber class]]) self.pasteEnabled  = [v boolValue];
+        if ((v = d[@"cancelEnabled"])     && [v isKindOfClass:[NSNumber class]]) self.cancelEnabled = [v boolValue];
+        if ((v = d[@"coverFullScreen"])   && [v isKindOfClass:[NSNumber class]]) self.coverFullScreen = [v boolValue];
+        if ((v = d[@"exitOnCancel"])      && [v isKindOfClass:[NSNumber class]]) self.exitOnCancel = [v boolValue];
+        if ((v = d[@"exitOnHeartbeatFail"]) && [v isKindOfClass:[NSNumber class]]) self.exitOnHeartbeatFail = [v boolValue];
+        if ((v = d[@"showExpire"])        && [v isKindOfClass:[NSNumber class]]) self.showExpire = [v boolValue];
+        if ((v = d[@"coverHeight"])       && [v isKindOfClass:[NSNumber class]]) self.coverHeight = [v doubleValue];
 
-        id ex = d[@"exitOnCancel"];
-        if ([ex isKindOfClass:[NSNumber class]]) self.exitOnCancel = [(NSNumber *)ex boolValue];
-
+        NSLog(@"[Kami] ui config updated: %@", d);
         [self persist];
     }] resume];
 }
@@ -122,10 +139,15 @@ static NSString *KamiUIConfigPath(void) {
         @"title": _title ?: @"", @"subtitle": _subtitle ?: @"",
         @"notice": _notice ?: @"", @"contact": _contact ?: @"",
         @"coverUrl": _coverUrl ?: @"",
+        @"coverFullScreen": @(_coverFullScreen), @"coverHeight": @(_coverHeight),
         @"pasteBtn": _pasteBtn ?: @"", @"trialBtn": _trialBtn ?: @"",
         @"activateBtn": _activateBtn ?: @"", @"cancelBtn": _cancelBtn ?: @"",
-        @"trialEnabled": @(_trialEnabled), @"exitOnCancel": @(_exitOnCancel),
-        @"theme": _theme ?: @"dark",
+        @"trialEnabled": @(_trialEnabled), @"pasteEnabled": @(_pasteEnabled),
+        @"cancelEnabled": @(_cancelEnabled),
+        @"accentColor": _accentColor ?: @"#2563eb", @"theme": _theme ?: @"dark",
+        @"exitOnCancel": @(_exitOnCancel),
+        @"exitOnHeartbeatFail": @(_exitOnHeartbeatFail),
+        @"showExpire": @(_showExpire),
     };
     @try { [d writeToFile:KamiUIConfigPath() atomically:YES]; } @catch (NSException *e) {}
 }
@@ -142,11 +164,18 @@ static NSString *KamiUIConfigPath(void) {
     [self setString:d[@"trialBtn"]    forKey:@"trialBtn"];
     [self setString:d[@"activateBtn"] forKey:@"activateBtn"];
     [self setString:d[@"cancelBtn"]   forKey:@"cancelBtn"];
+    [self setString:d[@"accentColor"] forKey:@"accentColor"];
     [self setString:d[@"theme"]       forKey:@"theme"];
-    id te = d[@"trialEnabled"];
-    if ([te isKindOfClass:[NSNumber class]]) _trialEnabled = [(NSNumber *)te boolValue];
-    id ex = d[@"exitOnCancel"];
-    if ([ex isKindOfClass:[NSNumber class]]) _exitOnCancel = [(NSNumber *)ex boolValue];
+
+    id v;
+    if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) _trialEnabled  = [v boolValue];
+    if ((v = d[@"pasteEnabled"])      && [v isKindOfClass:[NSNumber class]]) _pasteEnabled  = [v boolValue];
+    if ((v = d[@"cancelEnabled"])     && [v isKindOfClass:[NSNumber class]]) _cancelEnabled = [v boolValue];
+    if ((v = d[@"coverFullScreen"])   && [v isKindOfClass:[NSNumber class]]) _coverFullScreen = [v boolValue];
+    if ((v = d[@"exitOnCancel"])      && [v isKindOfClass:[NSNumber class]]) _exitOnCancel = [v boolValue];
+    if ((v = d[@"exitOnHeartbeatFail"]) && [v isKindOfClass:[NSNumber class]]) _exitOnHeartbeatFail = [v boolValue];
+    if ((v = d[@"showExpire"])        && [v isKindOfClass:[NSNumber class]]) _showExpire = [v boolValue];
+    if ((v = d[@"coverHeight"])       && [v isKindOfClass:[NSNumber class]]) _coverHeight = [v doubleValue];
 }
 
 @end
