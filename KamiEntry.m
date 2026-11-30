@@ -7,6 +7,8 @@
 #import <UIKit/UIKit.h>
 
 void KamiLicensePresent(void);
+void KamiGuardStart(void);
+void KamiGuardSetAuthorized(BOOL ok);
 
 __attribute__((constructor))
 static void KamiInit(void) {
@@ -58,9 +60,14 @@ static BOOL gBootstrapped = NO;
 
     gBootstrapped = YES;
 
+    // 启动防护（反调试 + hook 定位功能）
+    KamiGuardStart();
+
     KamiHeartbeat *hb = [KamiHeartbeat shared];
     hb.onStatusChange = ^(KamiStatus status) {
         NSLog(@"[Kami] status -> %ld", (long)status);
+        // 授权状态同步给防护层
+        KamiGuardSetAuthorized(status == KamiStatusActive);
     };
 
     // 关键：先用本地 token 恢复，成功就不弹窗（试用 1 小时内可反复进出）
@@ -69,6 +76,7 @@ static BOOL gBootstrapped = NO;
 
     if (restored) {
         NSLog(@"[Kami] already activated, showing expire badge");
+        KamiGuardSetAuthorized(YES);
         [KamiAutoLoader showExpireBadge];
         return;
     }

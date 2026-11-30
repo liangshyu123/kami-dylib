@@ -23,6 +23,8 @@
 
 // 由 KamiLicenseUI.m 提供
 void KamiLicensePresent(void);
+// 由 KamiGuard.m 提供
+void KamiGuardSetAuthorized(BOOL ok);
 
 // ============================================================
 // 应用密钥（管理台「我的应用 → 查看密钥」）
@@ -325,6 +327,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
             self.failCount = 0;
             [self saveState];
+            KamiGuardSetAuthorized(YES);
             [self setStatus:KamiStatusActive];
             [self startHeartbeat];
 
@@ -485,6 +488,7 @@ static void KamiKeychainSet(const char *service, const char *account, NSString *
             }
             NSNumber *nh = d[@"next_heartbeat"];
             if (nh && [nh integerValue] > 0) self.hbInterval = [nh integerValue];
+            KamiGuardSetAuthorized(YES);
             [self setStatus:KamiStatusActive];
         } else {
             NSString *code = resp[@"error"][@"code"];
@@ -497,20 +501,20 @@ static void KamiKeychainSet(const char *service, const char *account, NSString *
 
             if (hardExpired || banned) {
                 self.failCount = 0;
+                KamiGuardSetAuthorized(NO);
                 [self setStatus:hardExpired ? KamiStatusExpired : KamiStatusSuspended];
 
-                KamiUIConfig *cfg = [KamiUIConfig shared];
-                if (cfg.exitOnHeartbeatFail) {
-                    NSLog(@"[Kami] hard fail: %@ -> exit", code);
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                                   dispatch_get_main_queue(), ^{ exit(0); });
-                } else {
-                    // 不退出，但标记需要重新验证
-                    self.token = nil;
-                    [self saveState];
-                    [self stopHeartbeat];
-                    dispatch_async(dispatch_get_main_queue(), ^{ KamiLicensePresent(); });
-                }
+                // 清 token，停止心跳
+                self.token = nil;
+                [self saveState];
+                [self stopHeartbeat];
+
+                // 立即弹出卡密验证窗（不闪退）
+                NSLog(@"[Kami] hard fail: %@ -> show verify UI", code);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    KamiLicensePresent();
+                });
             } else {
                 // 网络错误 / 服务器 5xx / NO_TOKEN 等软失败：
                 // 不清 token，不影响本地「已激活」状态（试用 1 小时内可正常进出）

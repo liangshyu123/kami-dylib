@@ -7,6 +7,13 @@
 #import "KamiUIConfig.h"
 #import <UIKit/UIKit.h>
 
+// 弹窗状态（全局）
+static BOOL gPresenting = NO;
+
+void KamiResetPresenting(void) {
+    gPresenting = NO;
+}
+
 @interface KamiLicenseUI : NSObject
 + (void)presentIfNeeded;
 + (void)showVerifyUI;
@@ -401,6 +408,7 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (ok) {
+            KamiResetPresenting();
             [self dismissViewControllerAnimated:YES completion:nil];
         } else {
             self->_tip.text = msg ?: @"激活失败";
@@ -418,6 +426,7 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (ok) {
+            KamiResetPresenting();
             [self dismissViewControllerAnimated:YES completion:nil];
         } else {
             self->_tip.text = msg ?: @"试用失败";
@@ -433,6 +442,7 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ exit(0); });
     } else {
+        KamiResetPresenting();
         [self dismissViewControllerAnimated:YES completion:nil];
     }
 }
@@ -458,6 +468,13 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     if (hb.status == KamiStatusActive) return;
     if (hb.status == KamiStatusActivating) return;
 
+    // 防止重复弹窗
+    if (gPresenting) {
+        NSLog(@"[Kami] verify UI already presenting, skip");
+        return;
+    }
+    gPresenting = YES;
+
     [[KamiUIConfig shared] refreshFromServer:hb.serverBase];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
@@ -481,7 +498,9 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     while (top.presentedViewController) top = top.presentedViewController;
 
     NSLog(@"[Kami] presenting verify UI");
-    [top presentViewController:vc animated:NO completion:nil];
+    [top presentViewController:vc animated:NO completion:^{
+        // 弹窗展示后不重置，等用户操作
+    }];
 }
 
 + (UIWindow *)keyWindow {
@@ -509,3 +528,4 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
 void KamiLicensePresent(void) {
     [KamiLicenseUI presentIfNeeded];
 }
+
