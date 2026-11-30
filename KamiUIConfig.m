@@ -1,8 +1,10 @@
-//
-//  KamiUIConfig.m
-//
-
 #import "KamiUIConfig.h"
+
+@interface KamiUIConfig ()
+- (void)setString:(id)val forKey:(NSString *)key;
+- (void)loadCache;
+- (void)persist;
+@end
 
 @implementation KamiUIConfig
 
@@ -15,7 +17,6 @@
 
 - (instancetype)init {
     if (self = [super init]) {
-        // 默认值（后台拉不到时用这些）
         _title        = @"请输入卡密激活";
         _subtitle     = @"请粘贴或输入你的卡密";
         _notice       = @"";
@@ -25,80 +26,62 @@
         _cancelBtn    = @"取消";
         _trialEnabled = YES;
         _theme        = @"dark";
-
-        // 先加载上次缓存的配置（断网也能用后台改过的文案）
         [self loadCache];
     }
     return self;
 }
 
-- (void)loadCache {
-    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:KamiUIConfigPath()];
-    if (!d) return;
-    [self applyString:d[@"title"]       to:&_title];
-    [self applyString:d[@"subtitle"]    to:&_subtitle];
-    [self applyString:d[@"notice"]      to:&_notice];
-    [self applyString:d[@"pasteBtn"]    to:&_pasteBtn];
-    [self applyString:d[@"trialBtn"]    to:&_trialBtn];
-    [self applyString:d[@"activateBtn"] to:&_activateBtn];
-    [self applyString:d[@"cancelBtn"]   to:&_cancelBtn];
-    [self applyString:d[@"theme"]       to:&_theme];
-    id te = d[@"trialEnabled"];
-    if ([te isKindOfClass:[NSNumber class]]) _trialEnabled = [te boolValue];
+- (void)setString:(id)val forKey:(NSString *)key {
+    if (![val isKindOfClass:[NSString class]]) return;
+    NSString *str = (NSString *)val;
+    if (str.length == 0) return;
+    if ([key isEqualToString:@"title"])            _title = [str copy];
+    else if ([key isEqualToString:@"subtitle"])    _subtitle = [str copy];
+    else if ([key isEqualToString:@"notice"])      _notice = [str copy];
+    else if ([key isEqualToString:@"pasteBtn"])    _pasteBtn = [str copy];
+    else if ([key isEqualToString:@"trialBtn"])    _trialBtn = [str copy];
+    else if ([key isEqualToString:@"activateBtn"]) _activateBtn = [str copy];
+    else if ([key isEqualToString:@"cancelBtn"])   _cancelBtn = [str copy];
+    else if ([key isEqualToString:@"theme"])       _theme = [str copy];
 }
 
 - (void)refreshFromServer:(NSString *)serverBase {
     if (!serverBase.length) return;
-
     NSString *urlStr = [NSString stringWithFormat:@"%@/card/x/ui", serverBase];
     NSURL *url = [NSURL URLWithString:urlStr];
     if (!url) return;
-
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                   timeoutInterval:6.0];
     req.HTTPMethod = @"GET";
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-
+    __weak typeof(self) weakSelf = self;
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:
       ^(NSData *data, NSURLResponse *resp, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
         if (error || !data.length) return;
-
         NSDictionary *json = nil;
         @try {
             id o = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
             if ([o isKindOfClass:[NSDictionary class]]) json = o;
         } @catch (NSException *e) { return; }
         if (!json) return;
-
         NSDictionary *d = json[@"data"];
-        if (![d isKindOfClass:[NSDictionary class]]) d = json;   // 兼容直接平铺
-
-        // 逐字段覆盖，类型不对就保留原值
-        [self applyString:d[@"title"]        to:&_title];
-        [self applyString:d[@"subtitle"]     to:&_subtitle];
-        [self applyString:d[@"notice"]       to:&_notice];
-        [self applyString:d[@"pasteBtn"]     to:&_pasteBtn];
-        [self applyString:d[@"trialBtn"]     to:&_trialBtn];
-        [self applyString:d[@"activateBtn"]  to:&_activateBtn];
-        [self applyString:d[@"cancelBtn"]    to:&_cancelBtn];
-        [self applyString:d[@"theme"]        to:&_theme];
-
+        if (![d isKindOfClass:[NSDictionary class]]) d = json;
+        [self setString:d[@"title"]       forKey:@"title"];
+        [self setString:d[@"subtitle"]    forKey:@"subtitle"];
+        [self setString:d[@"notice"]      forKey:@"notice"];
+        [self setString:d[@"pasteBtn"]    forKey:@"pasteBtn"];
+        [self setString:d[@"trialBtn"]    forKey:@"trialBtn"];
+        [self setString:d[@"activateBtn"] forKey:@"activateBtn"];
+        [self setString:d[@"cancelBtn"]   forKey:@"cancelBtn"];
+        [self setString:d[@"theme"]       forKey:@"theme"];
         id te = d[@"trialEnabled"];
-        if ([te isKindOfClass:[NSNumber class]]) _trialEnabled = [te boolValue];
-
-        // 缓存到本地，下次启动即使断网也能用后台配置
+        if ([te isKindOfClass:[NSNumber class]]) self.trialEnabled = [(NSNumber *)te boolValue];
         [self persist];
     }] resume];
 }
-
-- (void)applyString:(id)val to:(NSString **)target {
-    if ([val isKindOfClass:[NSString class]] && [(NSString *)val length]) {
-        *target = val;
-    }
-}
-
-#pragma mark - 本地缓存
 
 static NSString *KamiUIConfigPath(void) {
     NSArray *p = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
@@ -117,6 +100,21 @@ static NSString *KamiUIConfigPath(void) {
         @"trialEnabled": @(_trialEnabled), @"theme": _theme ?: @"dark",
     };
     @try { [d writeToFile:KamiUIConfigPath() atomically:YES]; } @catch (NSException *e) {}
+}
+
+- (void)loadCache {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:KamiUIConfigPath()];
+    if (!d) return;
+    [self setString:d[@"title"]       forKey:@"title"];
+    [self setString:d[@"subtitle"]    forKey:@"subtitle"];
+    [self setString:d[@"notice"]      forKey:@"notice"];
+    [self setString:d[@"pasteBtn"]    forKey:@"pasteBtn"];
+    [self setString:d[@"trialBtn"]    forKey:@"trialBtn"];
+    [self setString:d[@"activateBtn"] forKey:@"activateBtn"];
+    [self setString:d[@"cancelBtn"]   forKey:@"cancelBtn"];
+    [self setString:d[@"theme"]       forKey:@"theme"];
+    id te = d[@"trialEnabled"];
+    if ([te isKindOfClass:[NSNumber class]]) _trialEnabled = [(NSNumber *)te boolValue];
 }
 
 @end
