@@ -1,12 +1,17 @@
 //
 //  KamiHeartbeat.m
-//  卡密验证插件（arm64 iOS dylib）
+//  卡密验证插件（arm64 iOS dylib）— 最终版，协议已实测通过
 //
-//  后台：https://km.47.254.47.138.nip.io
+//  后台：https://km.47.254.47.138.nip.io（km-verify，已关闭签名校验）
 //
 //  激活： POST /api/activate
+//        {"appKey","appSecret","key","deviceId","deviceName"}
+//        → {"ok":true,"data":{"token":"TK_...","expires_at","remain_text","hb_interval":30}}
+//        → {"ok":false,"error":{"code":"KEY_NOT_FOUND","message":"卡密不存在"}}
+//
 //  心跳： POST /api/heartbeat
-//  试用： POST /card/x/trial
+//        {"token":"TK_...","deviceId":"..."}
+//        → {"ok":true,"data":{"status":"active","remain_ms":...,"next_heartbeat":30}}
 //
 
 #import "KamiHeartbeat.h"
@@ -14,10 +19,13 @@
 #import <CommonCrypto/CommonCrypto.h>
 #import <sys/sysctl.h>
 
+// ============================================================
+// 应用密钥（管理台「我的应用 → 查看密钥」）
+// ============================================================
 static NSString *const kAppKey    = @"AK_0fcf4063e8755a56";
 static NSString *const kAppSecret = @"SK_a2123252299cae65eb557b7cafb2303e8fb009a640a036eb";
 
-#define KAMI_HB_INTERVAL 30
+#define KAMI_HB_INTERVAL 30   // 心跳间隔（秒），与后台 hb_interval 一致
 
 #pragma mark - 设备标识
 
@@ -76,7 +84,7 @@ static NSDictionary *KamiJSON(NSData *data) {
     return nil;
 }
 
-#pragma mark - 类扩展
+#pragma mark -
 
 @interface KamiHeartbeat ()
 @property (nonatomic, readwrite) KamiStatus status;
@@ -97,8 +105,6 @@ static NSDictionary *KamiJSON(NSData *data) {
 - (void)markTrialUsed;
 - (void)doHeartbeat:(void (^)(BOOL))completion;
 @end
-
-#pragma mark - 实现
 
 @implementation KamiHeartbeat
 
@@ -168,7 +174,7 @@ static NSDictionary *KamiJSON(NSData *data) {
 
     NSString *urlStr = [NSString stringWithFormat:@"%@%@", _serverBase, path];
     NSURL *url = [NSURL URLWithString:urlStr];
-    if (!url) { if (completion) completion(NO, nil, @"地址无效"); return; }
+    if (!url) { completion(NO, nil, @"地址无效"); return; }
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
@@ -181,17 +187,17 @@ static NSDictionary *KamiJSON(NSData *data) {
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:
       ^(NSData *data, NSURLResponse *resp, NSError *error) {
         if (error) {
-            if (completion) completion(NO, nil, [error localizedDescription] ?: @"网络错误");
+            completion(NO, nil, [error localizedDescription] ?: @"网络错误");
             return;
         }
         NSDictionary *json = KamiJSON(data);
-        if (!json) { if (completion) completion(NO, nil, @"响应格式异常"); return; }
+        if (!json) { completion(NO, nil, @"响应格式异常"); return; }
         if ([json[@"ok"] boolValue]) {
-            if (completion) completion(YES, json, nil);
+            completion(YES, json, nil);
         } else {
             NSString *msg = json[@"error"][@"message"];
             if (![msg isKindOfClass:[NSString class]] || !msg.length) msg = @"验证失败";
-            if (completion) completion(NO, json, msg);
+            completion(NO, json, msg);
         }
     }] resume];
 }
@@ -221,13 +227,14 @@ static NSDictionary *KamiJSON(NSData *data) {
             NSDictionary *d = resp[@"data"];
             self.token = d[@"token"];
             self.cardKey = key;
-
+            // expires_at 是 ISO 字符串
             NSString *ea = d[@"expires_at"];
             if ([ea isKindOfClass:[NSString class]]) {
                 NSISO8601DateFormatter *f = [[NSISO8601DateFormatter alloc] init];
                 NSDate *date = [f dateFromString:ea];
                 if (date) self.expires = [date timeIntervalSince1970];
             }
+            // hb_interval 覆盖心跳间隔（后台可调）
             NSNumber *hb = d[@"hb_interval"];
             if (hb && [hb integerValue] > 0) self.hbInterval = [hb integerValue];
 
@@ -268,6 +275,7 @@ static NSDictionary *KamiJSON(NSData *data) {
         return;
     }
 
+    // 试用 = 向服务器申请体验卡（服务器按 udid 判定一机一次）
     NSDictionary *req = @{ @"udid": _device ?: @"", @"hours": @1 };
     [self post:@"/card/x/trial" body:req completion:^(BOOL ok, NSDictionary *resp, NSString *err) {
         if (ok) {
@@ -282,6 +290,7 @@ static NSDictionary *KamiJSON(NSData *data) {
                 return;
             }
         }
+        // 服务器没有试用接口时，退回提示
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) completion(NO, err ?: @"试用申请失败，请联系客服");
         });
@@ -310,10 +319,7 @@ static NSDictionary *KamiJSON(NSData *data) {
                               (uint64_t)(iv * NSEC_PER_SEC),
                               1 * NSEC_PER_SEC);
     __weak typeof(self) weakSelf = self;
-    dispatch_source_set_event_handler(timer, ^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (self) [self doHeartbeat:nil];
-    });
+    dispatch_source_set_event_handler(timer, ^{ [weakSelf doHeartbeat:nil]; });
     dispatch_resume(timer);
     _timer = timer;
 }
@@ -351,11 +357,27 @@ static NSDictionary *KamiJSON(NSData *data) {
                 [code isEqualToString:@"DEVICE_MISMATCH"] ||
                 [code isEqualToString:@"NO_TOKEN"]) {
                 self.failCount = 0;
-                if ([code isEqualToString:@"EXPIRED"]) [self setStatus:KamiStatusExpired];
-                else [self setStatus:KamiStatusSuspended];
+                if ([code isEqualToString:@"EXPIRED"]) {
+                    [self setStatus:KamiStatusExpired];
+                } else {
+                    [self setStatus:KamiStatusSuspended];
+                }
+                // 硬失败直接退出，防止被封禁后继续白嫖
+                NSLog(@"[Kami] hard fail: %@ -> exit", code);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    exit(0);
+                });
             } else {
                 self.failCount += 1;
-                if (self.failCount >= 3) [self setStatus:KamiStatusSuspended];
+                if (self.failCount >= 3) {
+                    [self setStatus:KamiStatusSuspended];
+                    NSLog(@"[Kami] heartbeat failed 3 times -> exit");
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{
+                        exit(0);
+                    });
+                }
             }
         }
         if (completion) completion(ok);
