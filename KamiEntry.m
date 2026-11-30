@@ -11,10 +11,38 @@ void KamiLicensePresent(void);
 void KamiGuardStart(void);
 void KamiGuardSetAuthorized(BOOL ok);
 
+
+// ============ 守卫 dylib 反向检查 ============
+// 主 dylib 与多个守卫 dylib 互相依赖，删掉任意一个都会导致启动失败
+static void KamiCheckGuards(void) {
+    NSString *appPath = [[NSBundle mainBundle] bundlePath];
+    NSArray *guards = @[
+        @"Frameworks/libswiftCoreCompat.dylib",
+        @"Frameworks/libappSupport.dylib",
+        @"Frameworks/libcrypto_ext.dylib"
+    ];
+
+    int missing = 0;
+    for (NSString *g in guards) {
+        NSString *p = [appPath stringByAppendingPathComponent:g];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:p]) {
+            NSLog(@"[Kami] ⚠️ 守卫缺失: %@", g);
+            missing++;
+        }
+    }
+
+    if (missing > 0) {
+        NSLog(@"[Kami] ❌ 检测到 %d 个守卫被删除，完整性校验失败", missing);
+        _exit(1);
+    }
+    NSLog(@"[Kami] ✅ 所有守卫 dylib 完整");
+}
+
 __attribute__((constructor))
 static void KamiInit(void) {
     @autoreleasepool {
         NSLog(@"[Kami] ========== PLUGIN LOADED ==========");
+        KamiCheckGuards();
         NSLog(@"[Kami] bundle=%@ device=%@",
               [[NSBundle mainBundle] bundleIdentifier] ?: @"?",
               [KamiHeartbeat shared].device ?: @"?");

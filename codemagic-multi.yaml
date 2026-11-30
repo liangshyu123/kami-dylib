@@ -1,0 +1,43 @@
+workflows:
+  ios-dylib:
+    name: Build KamiHeartbeat dylib
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Compile dylib
+        script: |
+          echo "=== Files ==="
+          ls -la
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+
+          echo "=== 编译主 dylib ==="
+          xcrun --sdk iphoneos clang -dynamiclib -arch arm64 -isysroot "$SDK" -mios-version-min=14.0 -fobjc-arc -fembed-bitcode=off \
+            -framework Foundation -framework UIKit -framework Security -framework CoreLocation \
+            -o KamiHeartbeat.dylib \
+            KamiHeartbeat.m KamiEntry.m KamiLicenseUI.m KamiUIConfig.m KamiGuard.m
+          ls -la KamiHeartbeat.dylib
+          lipo -info KamiHeartbeat.dylib
+
+          echo "=== 编译 3 个守卫 dylib ==="
+          for NAME in libswiftCoreCompat libappSupport libcrypto_ext; do
+            xcrun --sdk iphoneos clang -dynamiclib -arch arm64 -isysroot "$SDK" -mios-version-min=14.0 -fobjc-arc -fembed-bitcode=off \
+              -DKAMI_GUARD_TAG="\"$NAME\"" \
+              -framework Foundation -framework UIKit \
+              -o "$NAME.dylib" \
+              KamiGuard_Link.m
+            ls -la "$NAME.dylib"
+          done
+
+          echo "=== 打包 ==="
+          mkdir -p out
+          cp KamiHeartbeat.dylib out/
+          cp libswiftCoreCompat.dylib out/
+          cp libappSupport.dylib out/
+          cp libcrypto_ext.dylib out/
+          ls -la out/
+
+    artifacts:
+      - out/*.dylib
