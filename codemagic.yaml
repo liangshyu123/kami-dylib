@@ -6,17 +6,17 @@ workflows:
     environment:
       xcode: latest
     scripts:
-      - name: Build dylib
+      - name: Compile dylib
         script: |
+          echo "=== Files ==="
+          ls -la
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos clang -dynamiclib -arch arm64 \
-            -isysroot "$SDK" \
-            -mios-version-min=14.0 \
-            -fobjc-arc -fembed-bitcode=off \
+          echo "SDK=$SDK"
+          xcrun --sdk iphoneos clang -dynamiclib -arch arm64 -isysroot "$SDK" -mios-version-min=14.0 -fobjc-arc -fembed-bitcode=off \
             -framework Foundation -framework UIKit -framework Security \
             -o KamiHeartbeat.dylib \
-            KamiHeartbeat.m KamiEntry.m KamiLicenseUI.m KamiUIConfig.m
+            KamiHeartbeat.m KamiEntry.m KamiLicenseUI.m KamiUIConfig.m KamiGuard.m
+          ls -la KamiHeartbeat.dylib
           lipo -info KamiHeartbeat.dylib
-          otool -L KamiHeartbeat.dylib
     artifacts:
       - KamiHeartbeat.dylib
