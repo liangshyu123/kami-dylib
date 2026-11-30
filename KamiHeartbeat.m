@@ -140,6 +140,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 @property (nonatomic, assign) NSUInteger failCount;
 @property (nonatomic, assign) BOOL running;
 @property (nonatomic, strong) dispatch_source_t timer;
+@property (nonatomic, strong) dispatch_queue_t hbQueue;
 @property (nonatomic, strong) dispatch_queue_t queue;
 
 - (void)setStatus:(KamiStatus)status;
@@ -176,6 +177,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         _failCount = 0;
         _running = NO;
         _queue = dispatch_queue_create("kami.card", DISPATCH_QUEUE_SERIAL);
+        _hbQueue = dispatch_queue_create("kami.hb", DISPATCH_QUEUE_SERIAL);
 
         NSDictionary *s = [NSDictionary dictionaryWithContentsOfFile:KamiStatePath()];
         if (s) {
@@ -453,7 +455,8 @@ static void KamiKeychainSet(const char *service, const char *account, NSString *
     _running = YES;
 
     NSTimeInterval iv = self.hbInterval > 0 ? self.hbInterval : KAMI_HB_INTERVAL;
-    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+    dispatch_queue_t q = _hbQueue ?: dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     dispatch_source_set_timer(timer,
                               dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
                               (uint64_t)(iv * NSEC_PER_SEC),
