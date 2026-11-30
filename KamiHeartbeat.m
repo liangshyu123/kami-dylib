@@ -343,11 +343,51 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
 #pragma mark - 试用
 
+// ===== Keychain 读写（卸载重装不丢）=====
+static NSString *const kKCTrialService = @"com.kami.trial";
+static NSString *const kKCTrialAccount = @"trial_used";
+
+static BOOL KamiKeychainGet(const char *service, const char *account) {
+    NSMutableDictionary *q = [NSMutableDictionary dictionary];
+    q[(__bridge id)kSecClass] = (__bridge id)kSecClassGenericPassword;
+    q[(__bridge id)kSecAttrService] = [NSString stringWithUTF8String:service];
+    q[(__bridge id)kSecAttrAccount] = [NSString stringWithUTF8String:account];
+    q[(__bridge id)kSecReturnData] = @YES;
+    q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+
+    CFTypeRef out = NULL;
+    OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)q, &out);
+    if (st != errSecSuccess || !out) return NO;
+    NSData *d = (__bridge_transfer NSData *)out;
+    NSString *v = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+    return [v isEqualToString:@"1"];
+}
+
+static void KamiKeychainSet(const char *service, const char *account, NSString *value) {
+    NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
+
+    NSMutableDictionary *q = [NSMutableDictionary dictionary];
+    q[(__bridge id)kSecClass] = (__bridge id)kSecClassGenericPassword;
+    q[(__bridge id)kSecAttrService] = [NSString stringWithUTF8String:service];
+    q[(__bridge id)kSecAttrAccount] = [NSString stringWithUTF8String:account];
+
+    SecItemDelete((__bridge CFDictionaryRef)q);
+
+    NSMutableDictionary *add = [q mutableCopy];
+    add[(__bridge id)kSecValueData] = data;
+    add[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
+    SecItemAdd((__bridge CFDictionaryRef)add, NULL);
+}
+
 - (BOOL)isTrialUsed {
+    // Keychain 优先（卸载重装保留）
+    if (KamiKeychainGet("com.kami.trial", "trial_used")) return YES;
+    // 兜底：NSUserDefaults
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"kami.trial.used"];
 }
 
 - (void)markTrialUsed {
+    KamiKeychainSet("com.kami.trial", "trial_used", @"1");
     [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"kami.trial.used"];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }

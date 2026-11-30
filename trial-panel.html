@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>试用管理</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system,"PingFang SC",sans-serif;background:#f4f6fb;color:#1a1f2e;padding:14px 14px 90px;min-height:100vh}
+h1{font-size:19px;font-weight:700;margin-bottom:2px}
+.sub{font-size:12px;color:#6b7280;margin-bottom:14px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.st{background:#fff;border-radius:12px;padding:12px 8px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.st .n{font-size:22px;font-weight:700;color:#2563eb;line-height:1.2}
+.st .l{font-size:11px;color:#6b7280;margin-top:3px}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.ch{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.mask{font-family:ui-monospace,monospace;font-size:13px;color:#2563eb;font-weight:600}
+.badge{font-size:10px;padding:3px 8px;border-radius:8px;font-weight:600}
+.b-active{background:#dcfce7;color:#166534}
+.b-offline{background:#fef3c7;color:#92400e}
+.b-expired{background:#f3f4f6;color:#6b7280}
+.b-banned{background:#fee2e2;color:#991b1b}
+.b-unused{background:#dbeafe;color:#1e40af}
+.info{font-size:12px;color:#6b7280;line-height:1.7}
+.info b{color:#1a1f2e;font-weight:500}
+.btns{display:flex;gap:8px;margin-top:12px}
+.btn{flex:1;padding:10px;border:0;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer}
+.b-red{background:#dc2626;color:#fff}
+.b-orange{background:#f59e0b;color:#fff}
+.b-gray{background:#e5e7eb;color:#374151}
+.b-green{background:#16a34a;color:#fff}
+.empty{text-align:center;color:#9ca3af;padding:40px 0;font-size:14px}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 22px;border-radius:10px;font-size:14px;opacity:0;transition:.3s;pointer-events:none;z-index:99;max-width:90vw;text-align:center}
+.toast.show{opacity:1}
+.refresh{position:fixed;bottom:20px;left:14px;right:14px;background:#2563eb;color:#fff;border:0;border-radius:12px;padding:14px;font-size:15px;font-weight:600;cursor:pointer;box-shadow:0 4px 14px rgba(37,99,235,.35)}
+</style>
+</head>
+<body>
+<h1>试用管理</h1>
+<div class="sub">实时监控 · 移除即闪退 · 15秒自动刷新</div>
+
+<div class="stats">
+  <div class="st"><div class="n" id="nActive">-</div><div class="l">使用中</div></div>
+  <div class="st"><div class="n" id="nOffline">-</div><div class="l">离线</div></div>
+  <div class="st"><div class="n" id="nExpired">-</div><div class="l">已过期</div></div>
+</div>
+
+<div id="list"></div>
+<button class="refresh" onclick="load()">刷新</button>
+<div class="toast" id="toast"></div>
+
+<script>
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2000);}
+
+async function load(){
+  try{
+    const r = await fetch('/trial-panel/api/list');
+    const j = await r.json();
+    if(!j.ok){ toast('加载失败'); return; }
+
+    const list = j.list || [];
+    document.getElementById('nActive').textContent  = list.filter(x=>x.state==='active').length;
+    document.getElementById('nOffline').textContent = list.filter(x=>x.state==='offline').length;
+    document.getElementById('nExpired').textContent = list.filter(x=>x.state==='expired').length;
+
+    const box = document.getElementById('list');
+    if(!list.length){ box.innerHTML = '<div class="empty">暂无试用记录</div>'; return; }
+
+    const ST = {
+      active: ['使用中','b-active'],
+      offline:['离线','b-offline'],
+      expired:['已过期','b-expired'],
+      banned: ['已封禁','b-banned'],
+      unused: ['未使用','b-unused']
+    };
+
+    box.innerHTML = list.map(k=>{
+      const [txt,cls] = ST[k.state] || ['未知','b-unused'];
+      let btns = '';
+      if(k.state==='active' || k.state==='offline'){
+        btns = '<button class="btn b-red" onclick="act('+k.id+',\'ban\')">移除试用</button>'
+             + '<button class="btn b-gray" onclick="act('+k.id+',\'del\')">删除卡密</button>';
+      } else if(k.state==='banned'){
+        btns = '<button class="btn b-green" onclick="act('+k.id+',\'unban\')">恢复</button>'
+             + '<button class="btn b-gray" onclick="act('+k.id+',\'del\')">删除卡密</button>';
+      } else {
+        btns = '<button class="btn b-gray" onclick="act('+k.id+',\'del\')">删除卡密</button>';
+      }
+      return '<div class="card">'
+        + '<div class="ch"><span class="mask">'+k.mask+'</span><span class="badge '+cls+'">'+txt+'</span></div>'
+        + '<div class="info">'
+        +   '设备：<b>'+(k.device||'未绑定')+'</b><br>'
+        +   (k.remain&&k.remain!=='-' ? '剩余：<b>'+k.remain+'</b><br>' : '')
+        +   (k.lastHeartbeat ? '最后心跳：<b>'+k.lastHeartbeat+'</b>' : '')
+        + '</div>'
+        + '<div class="btns">'+btns+'</div>'
+        + '</div>';
+    }).join('');
+  }catch(e){
+    toast('网络错误');
+  }
+}
+
+async function act(id, action){
+  const names = {ban:'移除试用', unban:'恢复试用', del:'删除卡密'};
+  if(!confirm('确定要「'+names[action]+'」吗？' + (action==='ban'?'\n客户端会在 30 秒内闪退':''))) return;
+  try{
+    const r = await fetch('/trial-panel/api/act', {
+      method:'POST',
+      headers:{'content-type':'application/json'},
+      body: JSON.stringify({id, action})
+    });
+    const j = await r.json();
+    if(j.ok){ toast('已'+names[action]); load(); }
+    else toast(j.msg || '操作失败');
+  }catch(e){ toast('网络错误'); }
+}
+
+load();
+setInterval(load, 15000);
+</script>
+</body>
+</html>

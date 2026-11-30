@@ -15,6 +15,8 @@
 @interface KamiLicenseVC : UIViewController <UITextFieldDelegate>
 - (UIButton *)makeButton:(NSString *)title y:(CGFloat)y bg:(UIColor *)bg fg:(UIColor *)fg
                        W:(CGFloat)W pad:(CGFloat)pad;
+- (NSDictionary *)parsePositions:(NSString *)raw;
+- (CGPoint)pointFor:(NSString *)key inMap:(NSDictionary *)map defaultY:(CGFloat)dy;
 - (void)bindAction:(UIButton *)btn key:(NSString *)key;
 - (void)onPaste;
 - (void)onActivate;
@@ -224,6 +226,42 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     {
         CGFloat bh = cfg.buttonHeight > 0 ? cfg.buttonHeight : 52;
         CGFloat gap = cfg.buttonSpacing >= 0 ? cfg.buttonSpacing : 10;
+        BOOL freeMode = [cfg.buttonLayout isEqualToString:@"free"];
+
+        // ===== 自由布局：按 x/y 比例绝对定位 =====
+        if (freeMode) {
+            CGFloat Wf = W, Hf = H;
+            CGFloat bw = Wf * (cfg.buttonWidthRatio > 0 ? cfg.buttonWidthRatio : 0.86);
+            NSDictionary *posMap = [self parsePositions:cfg.buttonPositions];
+            NSDictionary *btnConf = @{
+                @"paste":    @{@"t": cfg.pasteBtn ?: @"粘贴卡密",  @"bg": _boxCol,  @"fg": _textCol},
+                @"activate": @{@"t": cfg.activateBtn ?: @"激活并进入", @"bg": _accent, @"fg": [UIColor whiteColor]},
+                @"trial":    @{@"t": [hb isTrialUsed] ? @"已试用过" : (cfg.trialBtn ?: @"免费试用 1 小时"), @"bg": _boxCol, @"fg": _accent},
+                @"cancel":   @{@"t": cfg.cancelBtn ?: @"取消", @"bg": [UIColor clearColor], @"fg": _subCol},
+            };
+            NSArray *order = @[@"paste", @"activate", @"trial", @"cancel"];
+            for (NSString *k in order) {
+                // 显隐判断
+                if ([k isEqualToString:@"paste"] && !cfg.pasteEnabled) continue;
+                if ([k isEqualToString:@"trial"] && !cfg.trialEnabled) continue;
+                if ([k isEqualToString:@"cancel"] && !cfg.cancelEnabled) continue;
+
+                NSDictionary *conf = btnConf[k];
+                CGPoint p = [self pointFor:k inMap:posMap defaultY:0.6];
+                CGFloat cx = p.x * Wf;
+                CGFloat cy = p.y * Hf;
+                CGFloat bh2 = cfg.buttonHeight > 0 ? cfg.buttonHeight : 52;
+
+                UIButton *b = [self makeButton:conf[@"t"] y:0 bg:conf[@"bg"] fg:conf[@"fg"] W:W pad:0];
+                b.frame = CGRectMake(cx - bw/2, cy - bh2/2, bw, bh2);
+                b.autoresizingMask = UIViewAutoresizingNone;
+                if ([k isEqualToString:@"activate"]) b.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+                [self bindAction:b key:k];
+                [self.view addSubview:b];   // 直接加到 view，不受 scroll 影响
+            }
+            sv.contentSize = CGSizeMake(W, H);
+        } else {
+
         BOOL horizontal = [cfg.buttonLayout isEqualToString:@"horizontal"];
 
         // 解析顺序
@@ -279,6 +317,8 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
         }
     }
 
+        } // end else (vertical/horizontal)
+
     sv.contentSize = CGSizeMake(W, y + 40);
 }
 
@@ -293,6 +333,40 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     b.layer.cornerRadius = 12;
     b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     return b;
+}
+
+// 解析 "paste:0.5,0.60;activate:0.5,0.70" → @{@"paste": @"0.5,0.60", ...}
+- (NSDictionary *)parsePositions:(NSString *)raw {
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    if (!raw.length) return m;
+    NSArray *parts = [raw componentsSeparatedByString:@";"];
+    for (NSString *p in parts) {
+        NSArray *kv = [p componentsSeparatedByString:@":"];
+        if (kv.count == 2) {
+            NSString *k = [kv[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            NSString *v = [kv[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if (k.length && v.length) m[k] = v;
+        }
+    }
+    return m;
+}
+
+- (CGPoint)pointFor:(NSString *)key inMap:(NSDictionary *)map defaultY:(CGFloat)dy {
+    NSString *v = map[key];
+    if (!v) {
+        // 默认纵向排列
+        NSArray *order = @[@"paste", @"activate", @"trial", @"cancel"];
+        NSUInteger i = [order indexOfObject:key];
+        if (i == NSNotFound) i = 0;
+        return CGPointMake(0.5, dy + i * 0.10);
+    }
+    NSArray *xy = [v componentsSeparatedByString:@","];
+    if (xy.count != 2) return CGPointMake(0.5, dy);
+    CGFloat x = [xy[0] doubleValue];
+    CGFloat y = [xy[1] doubleValue];
+    x = MAX(0.0, MIN(1.0, x));
+    y = MAX(0.0, MIN(1.0, y));
+    return CGPointMake(x, y);
 }
 
 - (void)bindAction:(UIButton *)btn key:(NSString *)key {

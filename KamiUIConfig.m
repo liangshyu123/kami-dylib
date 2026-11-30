@@ -40,10 +40,12 @@
         _buttonSpacing  = 10;
         _buttonHeight   = 52;
         _contentTopRatio = -1;
+        _buttonPositions = @"paste:0.5,0.60;activate:0.5,0.70;trial:0.5,0.80;cancel:0.5,0.90";
+        _buttonWidthRatio = 0.86;
         _accentColor    = @"#2563eb";
         _theme          = @"dark";
         _exitOnCancel       = YES;
-        _exitOnHeartbeatFail= NO;
+        _exitOnHeartbeatFail= YES;
         _showExpire         = YES;
         [self loadCache];
     }
@@ -68,6 +70,7 @@
     else if ([key isEqualToString:@"theme"])       _theme = [str copy];
     else if ([key isEqualToString:@"buttonLayout"]) _buttonLayout = [str copy];
     else if ([key isEqualToString:@"buttonOrder"])  _buttonOrder = [str copy];
+    else if ([key isEqualToString:@"buttonPositions"]) _buttonPositions = [str copy];
 }
 
 - (void)refreshFromServer:(NSString *)serverBase {
@@ -116,6 +119,7 @@
         [self setString:d[@"theme"]       forKey:@"theme"];
         [self setString:d[@"buttonLayout"] forKey:@"buttonLayout"];
         [self setString:d[@"buttonOrder"]  forKey:@"buttonOrder"];
+        [self setString:d[@"buttonPositions"] forKey:@"buttonPositions"];
 
         id v;
         if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) self.trialEnabled  = [v boolValue];
@@ -129,6 +133,7 @@
         if ((v = d[@"buttonSpacing"]) && [v isKindOfClass:[NSNumber class]]) self.buttonSpacing = [v doubleValue];
         if ((v = d[@"buttonHeight"]) && [v isKindOfClass:[NSNumber class]]) self.buttonHeight = [v doubleValue];
         if ((v = d[@"contentTopRatio"]) && [v isKindOfClass:[NSNumber class]]) self.contentTopRatio = [v doubleValue];
+        if ((v = d[@"buttonWidthRatio"]) && [v isKindOfClass:[NSNumber class]]) self.buttonWidthRatio = [v doubleValue];
 
         NSLog(@"[Kami] ui config updated: %@", d);
         [self persist];
@@ -180,6 +185,7 @@ static NSString *KamiUIConfigPath(void) {
     [self setString:d[@"theme"]       forKey:@"theme"];
         [self setString:d[@"buttonLayout"] forKey:@"buttonLayout"];
         [self setString:d[@"buttonOrder"]  forKey:@"buttonOrder"];
+        [self setString:d[@"buttonPositions"] forKey:@"buttonPositions"];
 
     id v;
     if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) _trialEnabled  = [v boolValue];
@@ -193,6 +199,7 @@ static NSString *KamiUIConfigPath(void) {
     if ((v = d[@"buttonSpacing"]) && [v isKindOfClass:[NSNumber class]]) _buttonSpacing = [v doubleValue];
     if ((v = d[@"buttonHeight"]) && [v isKindOfClass:[NSNumber class]]) _buttonHeight = [v doubleValue];
     if ((v = d[@"contentTopRatio"]) && [v isKindOfClass:[NSNumber class]]) _contentTopRatio = [v doubleValue];
+    if ((v = d[@"buttonWidthRatio"]) && [v isKindOfClass:[NSNumber class]]) _buttonWidthRatio = [v doubleValue];
 }
 
 @end
