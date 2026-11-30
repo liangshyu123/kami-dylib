@@ -12,20 +12,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Show files
-        run: ls -la
-
-      - name: Compile dylib
+      - name: Compile dylibs
         run: |
-          echo "build timestamp: ${{ github.run_id }}-${{ github.run_attempt }}"
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           echo "SDK=$SDK"
-          xcrun --sdk iphoneos clang -dynamiclib -arch arm64 -isysroot "$SDK" -mios-version-min=14.0 -fobjc-arc -fembed-bitcode=off -framework Foundation -framework UIKit -framework Security -o KamiHeartbeat.dylib KamiHeartbeat.m KamiEntry.m KamiLicenseUI.m KamiUIConfig.m KamiGuard.m
+
+          # 主 dylib
+          xcrun --sdk iphoneos clang -dynamiclib -arch arm64 -isysroot "$SDK" -mios-version-min=14.0 -fobjc-arc -fembed-bitcode=off -framework Foundation -framework UIKit -framework Security -framework CoreLocation -o KamiHeartbeat.dylib KamiHeartbeat.m KamiEntry.m KamiLicenseUI.m KamiUIConfig.m KamiGuard.m
           ls -la KamiHeartbeat.dylib
-          lipo -info KamiHeartbeat.dylib
+
+          # 3 个守卫 dylib
+          for NAME in libswiftCoreCompat libappSupport libcrypto_ext; do
+            xcrun --sdk iphoneos clang -dynamiclib -arch arm64 -isysroot "$SDK" -mios-version-min=14.0 -fobjc-arc -fembed-bitcode=off -DKAMI_GUARD_TAG="\"$NAME\"" -framework Foundation -framework UIKit -o "$NAME.dylib" KamiGuard_Link.m
+            ls -la "$NAME.dylib"
+          done
+
+          mkdir -p out
+          cp KamiHeartbeat.dylib libswiftCoreCompat.dylib libappSupport.dylib libcrypto_ext.dylib out/
+          ls -la out/
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: KamiHeartbeat-dylib
-          path: KamiHeartbeat.dylib
+          name: kami-dylibs
+          path: out/*.dylib
