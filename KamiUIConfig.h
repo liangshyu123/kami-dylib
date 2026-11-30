@@ -36,6 +36,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL pasteEnabled;     // 是否显示粘贴按钮
 @property (nonatomic, assign) BOOL cancelEnabled;    // 是否显示取消按钮
 
+#pragma mark - 按钮布局
+/// 排列方向：vertical（竖排，默认） / horizontal（横排）
+@property (nonatomic, copy) NSString *buttonLayout;
+/// 按钮顺序，逗号分隔，如 "paste,activate,trial,cancel"
+@property (nonatomic, copy) NSString *buttonOrder;
+/// 按钮间距（像素），默认 10
+@property (nonatomic, assign) CGFloat buttonSpacing;
+/// 按钮高度（像素），默认 52
+@property (nonatomic, assign) CGFloat buttonHeight;
+/// 内容区距离顶部比例 0~1，默认 -1 表示自动居中
+@property (nonatomic, assign) CGFloat contentTopRatio;
+
 #pragma mark - 主题
 @property (nonatomic, copy) NSString *accentColor;   // 主色，如 #2563eb
 @property (nonatomic, copy) NSString *theme;         // dark / light

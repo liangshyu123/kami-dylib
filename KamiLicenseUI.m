@@ -13,6 +13,13 @@
 @end
 
 @interface KamiLicenseVC : UIViewController <UITextFieldDelegate>
+- (UIButton *)makeButton:(NSString *)title y:(CGFloat)y bg:(UIColor *)bg fg:(UIColor *)fg
+                       W:(CGFloat)W pad:(CGFloat)pad;
+- (void)bindAction:(UIButton *)btn key:(NSString *)key;
+- (void)onPaste;
+- (void)onActivate;
+- (void)onTrial;
+- (void)onCancel;
 @end
 
 @implementation KamiLicenseVC {
@@ -55,31 +62,53 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     self.view.backgroundColor = _dark ? [UIColor colorWithRed:0.07 green:0.07 blue:0.09 alpha:1.0]
                                       : [UIColor whiteColor];
 
-    // ---- 封面图（F 方案：显示在布局上方，不铺满全屏）----
+    // ---- 封面图：全屏铺满作为背景 ----
     if (cfg.coverUrl.length) {
-        CGFloat coverH = cfg.coverHeight > 0 ? cfg.coverHeight : 200;
-        _bg = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, coverH)];
+        _bg = [[UIImageView alloc] initWithFrame:self.view.bounds];
         _bg.contentMode = UIViewContentModeScaleAspectFill;
         _bg.clipsToBounds = YES;
-        _bg.backgroundColor = _boxCol;
-        _bg.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        _bg.backgroundColor = [UIColor clearColor];
+        _bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self.view addSubview:_bg];
 
-        NSURL *imgUrl = [NSURL URLWithString:cfg.coverUrl];
-        if (imgUrl) {
-            dispatch_async(dispatch_get_global_queue(0, 0), ^{
-                NSData *d = [NSData dataWithContentsOfURL:imgUrl];
-                if (!d) return;
-                UIImage *img = [UIImage imageWithData:d];
-                if (!img) return;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [UIView transitionWithView:self->_bg duration:0.25
-                                       options:UIViewAnimationOptionTransitionCrossDissolve
-                                    animations:^{ self->_bg.image = img; }
-                                    completion:nil];
+        // 支持两种格式：data:image/...;base64,xxx 或 http(s) URL
+        NSString *cu = cfg.coverUrl;
+        if ([cu hasPrefix:@"data:image"]) {
+            NSRange r = [cu rangeOfString:@"base64,"];
+            if (r.location != NSNotFound) {
+                NSString *b64 = [cu substringFromIndex:r.location + r.length];
+                NSData *d = [[NSData alloc] initWithBase64EncodedString:b64
+                                                                 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+                if (d) {
+                    UIImage *img = [UIImage imageWithData:d];
+                    if (img) _bg.image = img;
+                }
+            }
+        } else {
+            NSURL *imgUrl = [NSURL URLWithString:cu];
+            if (imgUrl) {
+                dispatch_async(dispatch_get_global_queue(0, 0), ^{
+                    NSData *d = [NSData dataWithContentsOfURL:imgUrl];
+                    if (!d) return;
+                    UIImage *img = [UIImage imageWithData:d];
+                    if (!img) return;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [UIView transitionWithView:self->_bg duration:0.25
+                                           options:UIViewAnimationOptionTransitionCrossDissolve
+                                        animations:^{ self->_bg.image = img; }
+                                        completion:nil];
+                    });
                 });
-            });
+            }
         }
+
+        // 半透明遮罩，保证文字清晰可读（可后台调暗度）
+        _overlay = [[UIView alloc] initWithFrame:self.view.bounds];
+        _overlay.backgroundColor = _dark
+            ? [UIColor colorWithWhite:0 alpha:0.62]
+            : [UIColor colorWithWhite:1 alpha:0.72];
+        _overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:_overlay];
     }
 
     // ---- 内容区 ----
@@ -89,18 +118,12 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     [self.view addSubview:sv];
 
     CGFloat W = self.view.bounds.size.width;
+    CGFloat H = self.view.bounds.size.height;
     CGFloat pad = 26;
-    CGFloat y = 0;
 
-    // 全屏背景时，内容从中间开始
-    if (cfg.coverFullScreen && cfg.coverUrl.length) {
-        y = 140;
-    } else if (cfg.coverUrl.length) {
-        // 非全屏：顶部留出图片高度
-        y = cfg.coverHeight + 20;
-    } else {
-        y = 80;
-    }
+    // 内容垂直居中（全屏背景时）
+    CGFloat contentH = 520;   // 预估内容高度
+    CGFloat y = cfg.coverUrl.length ? MAX(80, (H - contentH) / 2.0) : 90;
 
     // 标题
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, W - pad*2, 34)];
@@ -197,39 +220,63 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     [sv addSubview:_tip];
     y += 30;
 
-    // ---- 按钮 ----
-    if (cfg.pasteEnabled) {
-        UIButton *paste = [self makeButton:cfg.pasteBtn ?: @"粘贴卡密"
-                                         y:y bg:_boxCol fg:_textCol W:W pad:pad];
-        [paste addTarget:self action:@selector(onPaste) forControlEvents:UIControlEventTouchUpInside];
-        [sv addSubview:paste];
-        y += 60;
-    }
-
+    // ---- 按钮（顺序/方向/间距/高度 全部后台可配）----
     {
-        UIButton *act = [self makeButton:cfg.activateBtn ?: @"激活并进入"
-                                       y:y bg:_accent fg:[UIColor whiteColor] W:W pad:pad];
-        act.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-        [act addTarget:self action:@selector(onActivate) forControlEvents:UIControlEventTouchUpInside];
-        [sv addSubview:act];
-        y += 64;
-    }
+        CGFloat bh = cfg.buttonHeight > 0 ? cfg.buttonHeight : 52;
+        CGFloat gap = cfg.buttonSpacing >= 0 ? cfg.buttonSpacing : 10;
+        BOOL horizontal = [cfg.buttonLayout isEqualToString:@"horizontal"];
 
-    if (cfg.trialEnabled) {
-        NSString *tt = [hb isTrialUsed] ? @"已试用过" : (cfg.trialBtn ?: @"免费试用 1 小时");
-        UIButton *trial = [self makeButton:tt y:y bg:_boxCol fg:_accent W:W pad:pad];
-        [trial addTarget:self action:@selector(onTrial) forControlEvents:UIControlEventTouchUpInside];
-        [sv addSubview:trial];
-        y += 60;
-    }
+        // 解析顺序
+        NSArray *order = [cfg.buttonOrder componentsSeparatedByString:@","];
+        if (order.count == 0) order = @[@"paste", @"activate", @"trial", @"cancel"];
 
-    if (cfg.cancelEnabled) {
-        UIButton *cancel = [self makeButton:cfg.cancelBtn ?: @"取消"
-                                         y:y bg:[UIColor clearColor] fg:_subCol W:W pad:pad];
-        cancel.titleLabel.font = [UIFont systemFontOfSize:15];
-        [cancel addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
-        [sv addSubview:cancel];
-        y += 56;
+        // 构建按钮列表（按顺序 + 显隐过滤）
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSString *raw in order) {
+            NSString *key = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if ([key isEqualToString:@"paste"] && cfg.pasteEnabled) {
+                [items addObject:@{@"k": @"paste", @"t": cfg.pasteBtn ?: @"粘贴卡密",
+                                   @"bg": _boxCol, @"fg": _textCol, @"bold": @NO}];
+            } else if ([key isEqualToString:@"activate"]) {
+                [items addObject:@{@"k": @"activate", @"t": cfg.activateBtn ?: @"激活并进入",
+                                   @"bg": _accent, @"fg": [UIColor whiteColor], @"bold": @YES}];
+            } else if ([key isEqualToString:@"trial"] && cfg.trialEnabled) {
+                NSString *tt = [hb isTrialUsed] ? @"已试用过" : (cfg.trialBtn ?: @"免费试用 1 小时");
+                [items addObject:@{@"k": @"trial", @"t": tt,
+                                   @"bg": _boxCol, @"fg": _accent, @"bold": @NO}];
+            } else if ([key isEqualToString:@"cancel"] && cfg.cancelEnabled) {
+                [items addObject:@{@"k": @"cancel", @"t": cfg.cancelBtn ?: @"取消",
+                                   @"bg": [UIColor clearColor], @"fg": _subCol, @"bold": @NO}];
+            }
+        }
+
+        if (horizontal && items.count > 1) {
+            // 横排：等分宽度
+            CGFloat totalGap = gap * (items.count - 1);
+            CGFloat bw = (W - pad*2 - totalGap) / items.count;
+            CGFloat x = pad;
+            for (NSDictionary *it in items) {
+                UIButton *b = [self makeButton:it[@"t"] y:y bg:it[@"bg"] fg:it[@"fg"] W:W pad:pad];
+                b.frame = CGRectMake(x, y, bw, bh);
+                b.autoresizingMask = UIViewAutoresizingNone;
+                if ([it[@"bold"] boolValue]) b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+                else b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+                [self bindAction:b key:it[@"k"]];
+                [sv addSubview:b];
+                x += bw + gap;
+            }
+            y += bh + gap;
+        } else {
+            // 竖排
+            for (NSDictionary *it in items) {
+                UIButton *b = [self makeButton:it[@"t"] y:y bg:it[@"bg"] fg:it[@"fg"] W:W pad:pad];
+                b.frame = CGRectMake(pad, y, W - pad*2, bh);
+                if ([it[@"bold"] boolValue]) b.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+                [self bindAction:b key:it[@"k"]];
+                [sv addSubview:b];
+                y += bh + gap;
+            }
+        }
     }
 
     sv.contentSize = CGSizeMake(W, y + 40);
@@ -246,6 +293,15 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     b.layer.cornerRadius = 12;
     b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     return b;
+}
+
+- (void)bindAction:(UIButton *)btn key:(NSString *)key {
+    SEL sel = NULL;
+    if ([key isEqualToString:@"paste"])         sel = @selector(onPaste);
+    else if ([key isEqualToString:@"activate"])   sel = @selector(onActivate);
+    else if ([key isEqualToString:@"trial"])      sel = @selector(onTrial);
+    else if ([key isEqualToString:@"cancel"])     sel = @selector(onCancel);
+    if (sel) [btn addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
 }
 
 - (void)onPaste {

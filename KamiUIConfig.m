@@ -35,6 +35,11 @@
         _trialEnabled   = YES;
         _pasteEnabled   = YES;
         _cancelEnabled  = YES;
+        _buttonLayout   = @"vertical";
+        _buttonOrder    = @"paste,activate,trial,cancel";
+        _buttonSpacing  = 10;
+        _buttonHeight   = 52;
+        _contentTopRatio = -1;
         _accentColor    = @"#2563eb";
         _theme          = @"dark";
         _exitOnCancel       = YES;
@@ -61,6 +66,8 @@
     else if ([key isEqualToString:@"cancelBtn"])   _cancelBtn = [str copy];
     else if ([key isEqualToString:@"accentColor"]) _accentColor = [str copy];
     else if ([key isEqualToString:@"theme"])       _theme = [str copy];
+    else if ([key isEqualToString:@"buttonLayout"]) _buttonLayout = [str copy];
+    else if ([key isEqualToString:@"buttonOrder"])  _buttonOrder = [str copy];
 }
 
 - (void)refreshFromServer:(NSString *)serverBase {
@@ -107,6 +114,8 @@
         [self setString:d[@"cancelBtn"]   forKey:@"cancelBtn"];
         [self setString:d[@"accentColor"] forKey:@"accentColor"];
         [self setString:d[@"theme"]       forKey:@"theme"];
+        [self setString:d[@"buttonLayout"] forKey:@"buttonLayout"];
+        [self setString:d[@"buttonOrder"]  forKey:@"buttonOrder"];
 
         id v;
         if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) self.trialEnabled  = [v boolValue];
@@ -116,7 +125,10 @@
         if ((v = d[@"exitOnCancel"])      && [v isKindOfClass:[NSNumber class]]) self.exitOnCancel = [v boolValue];
         if ((v = d[@"exitOnHeartbeatFail"]) && [v isKindOfClass:[NSNumber class]]) self.exitOnHeartbeatFail = [v boolValue];
         if ((v = d[@"showExpire"])        && [v isKindOfClass:[NSNumber class]]) self.showExpire = [v boolValue];
-        if ((v = d[@"coverHeight"])       && [v isKindOfClass:[NSNumber class]]) self.coverHeight = [v doubleValue];
+        if ((v = d[@"coverHeight"]) && [v isKindOfClass:[NSNumber class]]) self.coverHeight = [v doubleValue];
+        if ((v = d[@"buttonSpacing"]) && [v isKindOfClass:[NSNumber class]]) self.buttonSpacing = [v doubleValue];
+        if ((v = d[@"buttonHeight"]) && [v isKindOfClass:[NSNumber class]]) self.buttonHeight = [v doubleValue];
+        if ((v = d[@"contentTopRatio"]) && [v isKindOfClass:[NSNumber class]]) self.contentTopRatio = [v doubleValue];
 
         NSLog(@"[Kami] ui config updated: %@", d);
         [self persist];
@@ -166,6 +178,8 @@ static NSString *KamiUIConfigPath(void) {
     [self setString:d[@"cancelBtn"]   forKey:@"cancelBtn"];
     [self setString:d[@"accentColor"] forKey:@"accentColor"];
     [self setString:d[@"theme"]       forKey:@"theme"];
+        [self setString:d[@"buttonLayout"] forKey:@"buttonLayout"];
+        [self setString:d[@"buttonOrder"]  forKey:@"buttonOrder"];
 
     id v;
     if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) _trialEnabled  = [v boolValue];
@@ -175,7 +189,10 @@ static NSString *KamiUIConfigPath(void) {
     if ((v = d[@"exitOnCancel"])      && [v isKindOfClass:[NSNumber class]]) _exitOnCancel = [v boolValue];
     if ((v = d[@"exitOnHeartbeatFail"]) && [v isKindOfClass:[NSNumber class]]) _exitOnHeartbeatFail = [v boolValue];
     if ((v = d[@"showExpire"])        && [v isKindOfClass:[NSNumber class]]) _showExpire = [v boolValue];
-    if ((v = d[@"coverHeight"])       && [v isKindOfClass:[NSNumber class]]) _coverHeight = [v doubleValue];
+    if ((v = d[@"coverHeight"]) && [v isKindOfClass:[NSNumber class]]) _coverHeight = [v doubleValue];
+    if ((v = d[@"buttonSpacing"]) && [v isKindOfClass:[NSNumber class]]) _buttonSpacing = [v doubleValue];
+    if ((v = d[@"buttonHeight"]) && [v isKindOfClass:[NSNumber class]]) _buttonHeight = [v doubleValue];
+    if ((v = d[@"contentTopRatio"]) && [v isKindOfClass:[NSNumber class]]) _contentTopRatio = [v doubleValue];
 }
 
 @end
