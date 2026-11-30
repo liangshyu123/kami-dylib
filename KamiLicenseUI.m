@@ -454,9 +454,12 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     KamiLicenseVC *vc = [[KamiLicenseVC alloc] init];
 
     UIWindow *w = nil;
-    if (scene && @available(iOS 13.0, *)) {
-        w = [[UIWindow alloc] initWithWindowScene:scene];
-    } else {
+    if (@available(iOS 13.0, *)) {
+        if (scene) {
+            w = [[UIWindow alloc] initWithWindowScene:scene];
+        }
+    }
+    if (!w) {
         w = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     }
 

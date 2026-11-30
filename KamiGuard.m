@@ -9,11 +9,16 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
-#import <sys/ptrace.h>
 #import <sys/sysctl.h>
+#import <sys/types.h>
+#import <unistd.h>
+#import <mach/mach.h>
 #import <mach-o/dyld.h>
 #import <pthread.h>
-#import <mach/mach.h>
+
+// iOS SDK 没有 sys/ptrace.h，手动声明
+#define PT_DENY_ATTACH 31
+extern int ptrace(int request, pid_t pid, caddr_t addr, int data);
 #import <CommonCrypto/CommonCrypto.h>
 
 // ==================== 全局授权状态 ====================
