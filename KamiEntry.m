@@ -197,9 +197,10 @@ void KamiLoadLocationPatch(void) {
     KamiHeartbeat *hb = [KamiHeartbeat shared];
     if (hb.expires <= 0) return;
 
-    // 永久卡/长期卡（剩余 > 30 天）不显示到期条，避免大数字格式化拖慢主线程
+    // 永久卡也显示（超过 10 年按「永久」处理）
     NSTimeInterval remain = hb.expires - [[NSDate date] timeIntervalSince1970];
-    if (remain > 30 * 86400.0) return;
+    if (remain < 0) return;   // 已过期不显示，弹窗会处理
+    BOOL isPermanent = (remain > 3650 * 86400.0);
 
     // 优先复用已挂载的 badge 及其 window
     static __weak UIWindow *cachedWin = nil;
@@ -243,6 +244,21 @@ void KamiLoadLocationPatch(void) {
     });
 
     NSDate *expDate = [NSDate dateWithTimeIntervalSince1970:hb.expires];
+
+    if (isPermanent) {
+        badge.text = @"  永久有效  ";
+        badge.backgroundColor = [UIColor colorWithRed:0.16 green:0.47 blue:0.9 alpha:0.92];
+        static BOOL ptimerStarted = NO;
+        if (!ptimerStarted) {
+            ptimerStarted = YES;
+            [NSTimer scheduledTimerWithTimeInterval:10.0 repeats:YES block:^(NSTimer *t) {
+                KamiHeartbeat *h2 = [KamiHeartbeat shared];
+                if (h2.expires <= 0) { [t invalidate]; return; }
+                [KamiAutoLoader showExpireBadge];
+            }];
+        }
+        return;
+    }
 
     NSInteger left = (NSInteger)(hb.expires - [[NSDate date] timeIntervalSince1970]);
     NSString *leftText;
