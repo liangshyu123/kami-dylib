@@ -30,11 +30,34 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *trialBtn;      // 试用按钮
 @property (nonatomic, copy) NSString *activateBtn;   // 激活按钮
 @property (nonatomic, copy) NSString *cancelBtn;     // 取消按钮
+@property (nonatomic, copy) NSString *qqBtn;         // 联系QQ按钮文字
+@property (nonatomic, copy) NSString *wxBtn;         // 联系微信按钮文字
 
 #pragma mark - 按钮显隐 / 行为
 @property (nonatomic, assign) BOOL trialEnabled;     // 是否显示试用按钮
 @property (nonatomic, assign) BOOL pasteEnabled;     // 是否显示粘贴按钮
 @property (nonatomic, assign) BOOL cancelEnabled;    // 是否显示取消按钮
+@property (nonatomic, assign) BOOL qqEnabled;        // 是否显示QQ客服按钮
+@property (nonatomic, assign) BOOL wxEnabled;        // 是否显示微信客服按钮
+
+#pragma mark - 自定义按钮（后台「弹窗按钮」配置）
+/// 每项：@{@"text": 按钮文字, @"url": 跳转地址, @"action": @"url"|@"none"}
+@property (nonatomic, copy) NSArray<NSDictionary *> *customButtons;
+
+#pragma mark - 版本更新
+@property (nonatomic, copy) NSString *versionCurrent;
+@property (nonatomic, copy) NSString *versionUrl;
+@property (nonatomic, copy) NSString *versionNote;
+@property (nonatomic, assign) BOOL versionForce;
+
+#pragma mark - 图片
+@property (nonatomic, copy) NSString *iconUrl;      // 小图
+@property (nonatomic, copy) NSString *adImageUrl;   // 广告图
+@property (nonatomic, copy) NSString *adLink;       // 广告链接
+
+#pragma mark - 客服账号
+@property (nonatomic, copy) NSString *qqNumber;      // QQ号
+@property (nonatomic, copy) NSString *wxNumber;      // 微信号
 
 #pragma mark - 按钮布局
 /// 排列方向：vertical（竖排，默认） / horizontal（横排） / free（自由拖拽）

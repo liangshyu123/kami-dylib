@@ -32,9 +32,23 @@
         _trialBtn       = @"免费试用 1 小时";
         _activateBtn    = @"激活并进入";
         _cancelBtn      = @"取消";
+        _qqBtn          = @"联系客服QQ";
+        _wxBtn          = @"联系客服微信";
+        _qqNumber       = @"";
+        _wxNumber       = @"";
         _trialEnabled   = YES;
         _pasteEnabled   = YES;
         _cancelEnabled  = YES;
+        _customButtons  = @[];
+        _versionCurrent = @"";
+        _versionUrl     = @"";
+        _versionNote    = @"";
+        _versionForce   = NO;
+        _iconUrl        = @"";
+        _adImageUrl     = @"";
+        _adLink         = @"";
+        _qqEnabled      = YES;
+        _wxEnabled      = YES;
         _buttonLayout   = @"vertical";
         _buttonOrder    = @"paste,activate,trial,cancel";
         _buttonSpacing  = 10;
@@ -66,6 +80,10 @@
     else if ([key isEqualToString:@"trialBtn"])    _trialBtn = [str copy];
     else if ([key isEqualToString:@"activateBtn"]) _activateBtn = [str copy];
     else if ([key isEqualToString:@"cancelBtn"])   _cancelBtn = [str copy];
+    else if ([key isEqualToString:@"qqBtn"])       _qqBtn = [str copy];
+    else if ([key isEqualToString:@"wxBtn"])       _wxBtn = [str copy];
+    else if ([key isEqualToString:@"qqNumber"])    _qqNumber = [str copy];
+    else if ([key isEqualToString:@"wxNumber"])    _wxNumber = [str copy];
     else if ([key isEqualToString:@"accentColor"]) _accentColor = [str copy];
     else if ([key isEqualToString:@"theme"])       _theme = [str copy];
     else if ([key isEqualToString:@"buttonLayout"]) _buttonLayout = [str copy];
@@ -125,6 +143,19 @@
         if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) self.trialEnabled  = [v boolValue];
         if ((v = d[@"pasteEnabled"])      && [v isKindOfClass:[NSNumber class]]) self.pasteEnabled  = [v boolValue];
         if ((v = d[@"cancelEnabled"])     && [v isKindOfClass:[NSNumber class]]) self.cancelEnabled = [v boolValue];
+        if ((v = d[@"buttons"])           && [v isKindOfClass:[NSArray class]])  self.customButtons = v;
+        if ((v = d[@"iconUrl"])           && [v isKindOfClass:[NSString class]]) self.iconUrl = [v copy];
+        if ((v = d[@"adImageUrl"])        && [v isKindOfClass:[NSString class]]) self.adImageUrl = [v copy];
+        if ((v = d[@"adLink"])            && [v isKindOfClass:[NSString class]]) self.adLink = [v copy];
+        if ((v = d[@"version"])           && [v isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *ver = (NSDictionary *)v;
+            self.versionCurrent = ver[@"current"] ?: @"";
+            self.versionUrl     = ver[@"url"] ?: @"";
+            self.versionNote    = ver[@"note"] ?: @"";
+            self.versionForce   = [ver[@"force"] boolValue];
+        }
+        if ((v = d[@"qqEnabled"])         && [v isKindOfClass:[NSNumber class]]) self.qqEnabled = [v boolValue];
+        if ((v = d[@"wxEnabled"])         && [v isKindOfClass:[NSNumber class]]) self.wxEnabled = [v boolValue];
         if ((v = d[@"coverFullScreen"])   && [v isKindOfClass:[NSNumber class]]) self.coverFullScreen = [v boolValue];
         if ((v = d[@"exitOnCancel"])      && [v isKindOfClass:[NSNumber class]]) self.exitOnCancel = [v boolValue];
         if ((v = d[@"exitOnHeartbeatFail"]) && [v isKindOfClass:[NSNumber class]]) self.exitOnHeartbeatFail = [v boolValue];
@@ -159,6 +190,11 @@ static NSString *KamiUIConfigPath(void) {
         @"coverFullScreen": @(_coverFullScreen), @"coverHeight": @(_coverHeight),
         @"pasteBtn": _pasteBtn ?: @"", @"trialBtn": _trialBtn ?: @"",
         @"activateBtn": _activateBtn ?: @"", @"cancelBtn": _cancelBtn ?: @"",
+        @"qqBtn": _qqBtn ?: @"", @"wxBtn": _wxBtn ?: @"",
+        @"qqNumber": _qqNumber ?: @"", @"wxNumber": _wxNumber ?: @"",
+        @"qqEnabled": @(_qqEnabled), @"wxEnabled": @(_wxEnabled),
+        @"buttons": _customButtons ?: @[], @"iconUrl": _iconUrl ?: @"",
+        @"adImageUrl": _adImageUrl ?: @"", @"adLink": _adLink ?: @"",
         @"trialEnabled": @(_trialEnabled), @"pasteEnabled": @(_pasteEnabled),
         @"cancelEnabled": @(_cancelEnabled),
         @"accentColor": _accentColor ?: @"#2563eb", @"theme": _theme ?: @"dark",
@@ -191,6 +227,14 @@ static NSString *KamiUIConfigPath(void) {
     if ((v = d[@"trialEnabled"])      && [v isKindOfClass:[NSNumber class]]) _trialEnabled  = [v boolValue];
     if ((v = d[@"pasteEnabled"])      && [v isKindOfClass:[NSNumber class]]) _pasteEnabled  = [v boolValue];
     if ((v = d[@"cancelEnabled"])     && [v isKindOfClass:[NSNumber class]]) _cancelEnabled = [v boolValue];
+    if ((v = d[@"buttons"])           && [v isKindOfClass:[NSArray class]])  _customButtons = v;
+    if ((v = d[@"iconUrl"])           && [v isKindOfClass:[NSString class]]) _iconUrl = [v copy];
+    if ((v = d[@"adImageUrl"])        && [v isKindOfClass:[NSString class]]) _adImageUrl = [v copy];
+    if ((v = d[@"adLink"])            && [v isKindOfClass:[NSString class]]) _adLink = [v copy];
+    if ((v = d[@"qqEnabled"])         && [v isKindOfClass:[NSNumber class]]) _qqEnabled = [v boolValue];
+    if ((v = d[@"wxEnabled"])         && [v isKindOfClass:[NSNumber class]]) _wxEnabled = [v boolValue];
+    if ((v = d[@"qqNumber"])          && [v isKindOfClass:[NSString class]]) _qqNumber = [v copy];
+    if ((v = d[@"wxNumber"])          && [v isKindOfClass:[NSString class]]) _wxNumber = [v copy];
     if ((v = d[@"coverFullScreen"])   && [v isKindOfClass:[NSNumber class]]) _coverFullScreen = [v boolValue];
     if ((v = d[@"exitOnCancel"])      && [v isKindOfClass:[NSNumber class]]) _exitOnCancel = [v boolValue];
     if ((v = d[@"exitOnHeartbeatFail"]) && [v isKindOfClass:[NSNumber class]]) _exitOnHeartbeatFail = [v boolValue];
