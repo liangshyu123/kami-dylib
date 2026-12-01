@@ -16,5 +16,11 @@ workflows:
           mkdir -p out
           cp KamiHeartbeat.dylib libswiftCoreCompat.dylib libappSupport.dylib libcrypto_ext.dylib out/
           ls -la out/
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
     artifacts:
       - out/*.dylib
