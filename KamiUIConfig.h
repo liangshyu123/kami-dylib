@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// 从后台刷新配置
 - (void)refreshFromServer:(NSString *)serverBase;
+- (void)refreshFromServer:(NSString *)serverBase completion:(void (^)(void))completion;
 
 #pragma mark - 文字内容
 @property (nonatomic, copy) NSString *title;         // 标题
@@ -81,6 +82,7 @@ NS_ASSUME_NONNULL_BEGIN
 #pragma mark - 主题
 @property (nonatomic, copy) NSString *accentColor;   // 主色，如 #2563eb
 @property (nonatomic, copy) NSString *theme;         // dark / light
+@property (nonatomic, copy) NSString *template;      // blue / pink / white / dark
 
 #pragma mark - 行为
 @property (nonatomic, assign) BOOL exitOnCancel;        // 取消是否退出 App
