@@ -677,11 +677,22 @@ static UIColor *KamiColor(NSString *hex, UIColor *fallback) {
     if (gPresenting) return;
     gPresenting = YES;
 
-    [[KamiUIConfig shared] refreshFromServer:hb.serverBase];
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
+    // 先拉配置，拉完（成功或失败）再弹窗，保证显示的是后台最新内容
+    __block BOOL shown = NO;
+    void (^showOnce)(void) = ^{
+        if (shown) return;
+        shown = YES;
         [self showVerifyUI];
+    };
+
+    [[KamiUIConfig shared] refreshFromServer:hb.serverBase completion:^{
+        showOnce();
+    }];
+
+    // 兜底：最多等 4 秒，网络太慢也先弹出来（用本地缓存）
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        showOnce();
     });
 }
 
