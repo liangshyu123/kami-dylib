@@ -58,6 +58,7 @@
         _buttonWidthRatio = 0.86;
         _accentColor    = @"#2563eb";
         _theme          = @"dark";
+        _template       = @"blue";
         _exitOnCancel       = YES;
         _exitOnHeartbeatFail= YES;
         _showExpire         = YES;
@@ -86,13 +87,21 @@
     else if ([key isEqualToString:@"wxNumber"])    _wxNumber = [str copy];
     else if ([key isEqualToString:@"accentColor"]) _accentColor = [str copy];
     else if ([key isEqualToString:@"theme"])       _theme = [str copy];
+    else if ([key isEqualToString:@"template"])    _template = [str copy];
     else if ([key isEqualToString:@"buttonLayout"]) _buttonLayout = [str copy];
     else if ([key isEqualToString:@"buttonOrder"])  _buttonOrder = [str copy];
     else if ([key isEqualToString:@"buttonPositions"]) _buttonPositions = [str copy];
 }
 
 - (void)refreshFromServer:(NSString *)serverBase {
-    if (!serverBase.length) return;
+    [self refreshFromServer:serverBase completion:nil];
+}
+
+- (void)refreshFromServer:(NSString *)serverBase completion:(void (^)(void))completion {
+    if (!serverBase.length) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), completion);
+        return;
+    }
 
     NSString *urlStr = [NSString stringWithFormat:@"%@/card/x/ui", serverBase];
     NSURL *url = [NSURL URLWithString:urlStr];
@@ -111,6 +120,7 @@
         if (!self) return;
         if (error || !data.length) {
             NSLog(@"[Kami] ui config fetch failed: %@", error);
+            if (completion) dispatch_async(dispatch_get_main_queue(), completion);
             return;
         }
 
@@ -118,8 +128,14 @@
         @try {
             id o = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
             if ([o isKindOfClass:[NSDictionary class]]) json = o;
-        } @catch (NSException *e) { return; }
-        if (!json) return;
+        } @catch (NSException *e) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), completion);
+            return;
+        }
+        if (!json) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), completion);
+            return;
+        }
 
         NSDictionary *d = json[@"data"];
         if (![d isKindOfClass:[NSDictionary class]]) d = json;
@@ -168,6 +184,7 @@
 
         NSLog(@"[Kami] ui config updated: %@", d);
         [self persist];
+        if (completion) dispatch_async(dispatch_get_main_queue(), completion);
     }] resume];
 }
 
@@ -197,7 +214,7 @@ static NSString *KamiUIConfigPath(void) {
         @"adImageUrl": _adImageUrl ?: @"", @"adLink": _adLink ?: @"",
         @"trialEnabled": @(_trialEnabled), @"pasteEnabled": @(_pasteEnabled),
         @"cancelEnabled": @(_cancelEnabled),
-        @"accentColor": _accentColor ?: @"#2563eb", @"theme": _theme ?: @"dark",
+        @"accentColor": _accentColor ?: @"#2563eb", @"theme": _theme ?: @"dark", @"template": _template ?: @"blue",
         @"exitOnCancel": @(_exitOnCancel),
         @"exitOnHeartbeatFail": @(_exitOnHeartbeatFail),
         @"showExpire": @(_showExpire),
